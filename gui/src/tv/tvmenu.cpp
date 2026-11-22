@@ -82,8 +82,6 @@ TvMenu::TvMenu(QmlMainWindow* window, QObject* root)
     html.replace("/* EMBED_STYLE */", resource(":/tv/build.css"));
     html.replace("/* EMBED_SCRIPT */", resource(":/tv/menu.js"));
     html.replace("/* EMBED_CATALOG */", QJsonDocument(d->schema).toJson(QJsonDocument::Compact));
-    html.replace("asset:console-ps4", "data:image/svg+xml;base64," + resource(":/icons/console-ps4.svg").toBase64());
-    html.replace("asset:cinema", "data:image/webp;base64," + resource(":/tv/assets/cinema.webp").toBase64());
     html.replace("asset:film", "data:image/webp;base64," + resource(":/tv/assets/film.webp").toBase64());
     html.replace("asset:dm-sans", "data:font/ttf;base64," + resource(":/tv/assets/dm-sans.ttf").toBase64());
     d->html = QString::fromUtf8(html);

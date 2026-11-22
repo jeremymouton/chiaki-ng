@@ -165,7 +165,6 @@ function tile(key, label, summary, glyph, fn) {
 function home() {
     const host = currentHost();
     const hero = el("section", "hero");
-    if (host?.ps5 != null) hero.classList.add(host.ps5 ? "ps5" : "ps4");
     const copy = el("div", "hero-copy"),
         status = el("p", "statusline");
     if (host) {
