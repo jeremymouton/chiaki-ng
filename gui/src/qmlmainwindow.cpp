@@ -3133,6 +3133,25 @@ void QmlMainWindow::setSettings(Settings *new_settings)
     this->setTitle(QGuiApplication::applicationDisplayName());
 }
 
+void QmlMainWindow::showLauncherWindow()
+{
+    const QRect previous = settings->GetGeometry();
+    QScreen *display = previous.isValid() ? QGuiApplication::screenAt(previous.center()) : nullptr;
+    if (!display) display = screen();
+    setScreen(display);
+    setWindowState(Qt::WindowNoState);
+    setMinimumSize({});
+    const QRect available = display->availableGeometry().marginsRemoved(frameMargins());
+    QSize content = QSize(1920, 1080) / display->devicePixelRatio();
+    if (content.width() > available.width() || content.height() > available.height())
+        content.scale(available.size(), Qt::KeepAspectRatio);
+    QRect bounds(QPoint(), content);
+    bounds.moveCenter(available.center());
+    setGeometry(bounds);
+    showNormal();
+    setWindowAdjustable(true);
+}
+
 void QmlMainWindow::show()
 {
     QQmlComponent component(qml_engine, QUrl(QStringLiteral("qrc:/Main.qml")));
@@ -3156,22 +3175,12 @@ void QmlMainWindow::show()
         QMetaObject::invokeMethod(quick_item, "showRendererFallbackDialog",
                                   Q_ARG(QVariant, QVariant::fromValue(reason)));
     }
-    auto screen_size = QGuiApplication::primaryScreen()->availableSize();
-    resize(screen_size);
-
-    if (qEnvironmentVariable("XDG_CURRENT_DESKTOP") == "gamescope")
+    if (!direct_stream)
+        showLauncherWindow();
+    else if (qEnvironmentVariable("XDG_CURRENT_DESKTOP") == "gamescope")
         fullscreenTime();
     else
-    {
-        if(!settings->GetGeometry().isEmpty())
-        {
-            setGeometry(settings->GetGeometry());
-            showNormal();
-        }
-        else
-            showMaximized();
-        setWindowAdjustable(true);
-    }
+        setVisible(true);
 #ifdef Q_OS_MACOS
     if (MetalFrames::supported() && !frame_generator) {
         frame_generator = std::make_unique<FrameScheduler>([this](ChiakiFfmpegFrame frame, int lost, qint64 delivery) {
@@ -5599,7 +5608,7 @@ renderer_backend_ready:
                     normalTime();
                 }
                 else
-                    showMaximized();
+                    showLauncherWindow();
             }
             scheduleUpdate(true, UpdateRequestReason::SceneChanged);
         }

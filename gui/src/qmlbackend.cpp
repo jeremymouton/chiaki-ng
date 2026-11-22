@@ -793,7 +793,7 @@ void QmlBackend::setConnectState(PsnConnectState connect_state)
             window->normalTime();
         }
         else
-            window->showMaximized();
+            window->showLauncherWindow();
     }
     emit connectStateChanged();
 }
