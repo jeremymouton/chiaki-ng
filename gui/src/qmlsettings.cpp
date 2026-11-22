@@ -655,6 +655,17 @@ void QmlSettings::setPacketLossReportedMax(int packet_loss_reported_max)
     emit packetLossReportedMaxChanged();
 }
 
+int QmlSettings::pictureDetail() const
+{
+    return settings->GetPictureDetail();
+}
+
+void QmlSettings::setPictureDetail(int strength)
+{
+    settings->SetPictureDetail(strength);
+    emit pictureDetailChanged();
+}
+
 int QmlSettings::videoPreset() const
 {
     return static_cast<int>(settings->GetPlaceboPreset());

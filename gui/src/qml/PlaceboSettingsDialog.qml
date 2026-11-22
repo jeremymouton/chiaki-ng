@@ -2,7 +2,6 @@ import QtCore
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
-import QtQuick.Controls.Material
 import QtQuick.Dialogs
 
 import org.streetpea.chiaking
@@ -150,7 +149,6 @@ DialogView {
                         onClicked: {
                             Chiaki.settings.exportPlaceboSettings();
                         }
-                        Material.roundedScale: Material.SmallScale
                         KeyNavigation.down: importButton
                         KeyNavigation.right: importButton
                     }
@@ -166,7 +164,6 @@ DialogView {
                         onClicked: {
                             Chiaki.settings.importPlaceboSettings();
                         }
-                        Material.roundedScale: Material.SmallScale
                         KeyNavigation.up: exportButton
                         KeyNavigation.left: exportButton
                     }
@@ -367,7 +364,6 @@ DialogView {
                         enabled: Chiaki.settings.placeboDeinterlaceEnabled
                         visible: Chiaki.settings.placeboDeinterlaceEnabled
                         onToggled: Chiaki.settings.placeboDeinterlaceSkipSpatial = checked
-                        Material.roundedScale: Material.SmallScale
                     }
 
                     Label {
@@ -1183,7 +1179,6 @@ DialogView {
                         text: qsTr("Open")
                         onClicked: root.showPlaceboColorMappingDialog()
                         visible: Chiaki.settings.placeboColorMappingEnabled && Chiaki.settings.placeboColorMappingPreset == 0
-                        Material.roundedScale: Material.SmallScale
                     }
                 }
             }

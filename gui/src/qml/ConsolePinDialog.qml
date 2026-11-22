@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
-import QtQuick.Controls.Material
 
 import org.streetpea.chiaking
 
@@ -9,6 +8,15 @@ import "controls" as C
 
 DialogView {
     property var consoleIndex
+    readonly property var tvForm: ({ id:"consolePin", title:qsTr("Console login PIN"),
+        text:qsTr("Use the four-digit login PIN for this console."),
+        fields:[{id:"pin",label:qsTr("Login PIN"),type:"pin",pattern:"[0-9]{4}",max:4,required:true}],
+        actions:[{id:"save",label:qsTr("Save PIN"),validate:true},{id:"back",label:qsTr("Cancel")}] })
+    function tvSubmit(action, fields) {
+        if (action === "back") { close(); return; }
+        pin.text = String(fields.pin || "");
+        if (action === "save" && buttonEnabled) accepted();
+    }
     title: qsTr("Set console pin")
     buttonText: qsTr("Set")
     buttonEnabled: pin.acceptableInput

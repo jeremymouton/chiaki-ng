@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
-import QtQuick.Controls.Material
 import QtQuick.Window
 
 import org.streetpea.chiaking
@@ -373,7 +372,7 @@ Window {
                     rightMargin: 5
                 }
                 text: visible && Chiaki.session ? Chiaki.session.measuredBitrate.toFixed(1) : ""
-                color: Material.accent
+                color: "#94e6cd"
                 font.bold: true
                 font.pixelSize: 28
             }

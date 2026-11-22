@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
-import QtQuick.Controls.Material
 
 Item {
     id: dialog
@@ -71,7 +70,6 @@ Item {
                 flat: true
                 text: "❮"
                 focusPolicy: Qt.NoFocus
-                Material.roundedScale: Material.SmallScale
                 onClicked: {
                     dialog.rejected();
                     dialog.close();
@@ -87,7 +85,6 @@ Item {
                 padding: 30
                 font.pixelSize: 25
                 focusPolicy: Qt.NoFocus
-                Material.roundedScale: Material.SmallScale
                 onClicked: dialog.accepted()
                 icon.source: "qrc:/icons/options.svg";
                 icon.width: 50

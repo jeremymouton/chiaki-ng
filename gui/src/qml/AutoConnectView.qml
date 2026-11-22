@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Controls.Material
 
 import org.streetpea.chiaking
 
@@ -17,6 +16,11 @@ Rectangle {
         root.showMainView();
     }
 
+    readonly property var tvForm: ({
+        id:"connecting",title:qsTr("Waiting for your console"),text:infoLabel.text,
+        actions:allowClose ? [{id:"back",label:qsTr("Cancel connection")}] : []
+    })
+    function tvSubmit(action, fields) { if (action === "back") cancel(); }
     function cancel() {
         if(!allowClose)
             return;

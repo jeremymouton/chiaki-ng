@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
-import QtQuick.Controls.Material
 import "controls" as C
 
 Dialog {
@@ -15,7 +14,6 @@ Dialog {
     x: Math.round((root.width - width) / 2)
     y: Math.round((root.height - height) / 2)
     modal: true
-    Material.roundedScale: Material.MediumScale
     onOpened: label.forceActiveFocus(Qt.TabFocusReason)
     onAccepted: {
         newDialogOpen = true;
@@ -41,8 +39,6 @@ Dialog {
 
     Component.onCompleted: {
         header.horizontalAlignment = Text.AlignHCenter;
-        // Qt 6.6: Workaround dialog background becoming immediately transparent during close animation
-        header.background = null;
     }
 
     ColumnLayout {
@@ -60,11 +56,9 @@ Dialog {
 
             Button {
                 text: qsTr("Yes")
-                Material.background: Material.accent
                 flat: true
                 leftPadding: 50
                 onClicked: dialog.accept()
-                Material.roundedScale: Material.SmallScale
 
                 Image {
                     anchors {
@@ -80,12 +74,10 @@ Dialog {
             }
 
             Button {
-                Material.background: Material.accent
                 text: qsTr("No")
                 flat: true
                 leftPadding: 50
                 onClicked: dialog.reject()
-                Material.roundedScale: Material.SmallScale
 
                 Image {
                     anchors {

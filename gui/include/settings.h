@@ -8,6 +8,7 @@
 #include "host.h"
 
 #include <QSettings>
+#include <QMutex>
 #include <QList>
 #include <QMap>
 #include <QRect>
@@ -201,6 +202,13 @@ class Settings : public QObject
 		QSettings settings;
 		QSettings default_settings;
 		QSettings placebo_settings;
+        mutable QMutex picture_mutex;
+        QVariantMap picture_edits;
+        bool picture_trial = false;
+        bool show_saved_picture = false;
+        QVariant pictureOption(const QString &key, const QVariant &fallback) const;
+        void setPictureOption(const QString &key, const QVariant &value);
+        void savePictureOption(const QString &key, const QVariant &value);
 		QString time_format;
 		QMap<HostMAC, HiddenHost> hidden_hosts;
 
@@ -236,7 +244,10 @@ class Settings : public QObject
 		void ExportPlaceboSettings(QString filepath);
 		void ImportPlaceboSettings(QString filepath);
 
-		QMap<QString, QString> GetPlaceboValues();
+        void BeginPictureTrial();
+        void CompareSavedPicture(bool saved);
+        void EndPictureTrial(bool keep);
+        QMap<QString, QString> GetPlaceboValues();
 
 		ChiakiDisableAudioVideo GetAudioVideoDisabled() const       { return static_cast<ChiakiDisableAudioVideo>(settings.value("settings/audio_video_disabled", 0).toInt()); }
 		void SetAudioVideoDisabled(ChiakiDisableAudioVideo disabled) { settings.setValue("settings/audio_video_disabled", disabled); }
@@ -373,6 +384,8 @@ class Settings : public QObject
 		uint GetCustomResolutionHeight() const;
 		void SetCustomResolutionHeight(uint length);
 
+		int GetPictureDetail() const;
+		void SetPictureDetail(int strength);
 		PlaceboPreset GetPlaceboPreset() const;
 		void SetPlaceboPreset(PlaceboPreset preset);
 

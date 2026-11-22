@@ -1,18 +1,38 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
-import QtQuick.Controls.Material
 
 import org.streetpea.chiaking
 
 Item {
     id: root
+    readonly property var tvForm: {
+        if (infoDialog.visible)
+            return {id:"info", title:infoDialog.title, text:infoDialog.text, actions:[{id:"back",label:qsTr("OK")}]};
+        if (confirmDialog.visible)
+            return {id:"confirm", title:confirmDialog.title, text:confirmDialog.text, actions:[{id:"cancel",label:qsTr("Cancel")},{id:"accept",label:qsTr("Confirm")}]};
+        if (remindDialog.visible)
+            return {id:"reminder", title:remindDialog.title, text:remindDialog.text, actions:[{id:"accept",label:qsTr("Set up")},{id:"back",label:qsTr("Later")},{id:"cancel",label:qsTr("Don't ask again")}]};
+        return stack.currentItem?.tvForm ?? {};
+    }
+    function tvSubmit(id, action, fields) {
+        if (tvForm.id !== id) return;
+        if (id === "info") infoDialog.close();
+        else if (id === "confirm") {
+            if (action === "accept") confirmDialog.accept(); else confirmDialog.reject();
+        } else if (id === "reminder") {
+            if (action === "accept") remindDialog.accept();
+            else if (action === "cancel") remindDialog.reject();
+            else remindDialog.close();
+        } else if (stack.currentItem && typeof stack.currentItem.tvSubmit === "function")
+            stack.currentItem.tvSubmit(action, fields);
+    }
+
+    readonly property bool tvHomeAvailable: stack.currentItem?.objectName === "tvHome" && !infoDialog.visible && !confirmDialog.visible && !remindDialog.visible
     property list<Item> restoreFocusItems
     property bool initialAsk: false
     readonly property bool preferSeparateStreamSettingsWindows: Chiaki.window.runtimeRendererBackend === 1 && Chiaki.session
     property bool useSeparateStreamSettingsWindows: false
-    Material.theme: Material.Dark
-    Material.accent: "#00a7ff"
 
     function controllerButton(name) {
         let type = "deck";
@@ -109,6 +129,14 @@ Item {
        }
        else
         stack.pop();
+    }
+
+    function confirmRouteRemoval(routeId, isManual, name) {
+        root.showConfirmDialog(isManual ? qsTr("Remove manual address?") : qsTr("Hide console?"),
+            name, () => Chiaki.window.removeTvRoute(routeId));
+    }
+    function confirmQuit() {
+        root.showConfirmDialog(qsTr("Quit Chiaki TV?"), qsTr("Close the application."), () => Qt.quit());
     }
 
     function showMainView() {
@@ -288,7 +316,7 @@ Item {
         width: 1200
         anchors.top: parent.top
         anchors.horizontalCenter: parent.horizontalCenter
-        color: Material.background
+        color: "#132124"
         Loader {
             anchors.fill: parent
             id: placeboSettingsLoader
@@ -303,7 +331,7 @@ Item {
         height: 500
         width: 1200
         visible: opacity && !useSeparateStreamSettingsWindows
-        color: Material.background
+        color: "#132124"
         Loader {
             anchors.fill: parent
             id: displaySettingsLoader
@@ -318,7 +346,7 @@ Item {
         height: 600
         width: 1200
         visible: opacity && !useSeparateStreamSettingsWindows
-        color: Material.background
+        color: "#132124"
         Loader {
             anchors.fill: parent
             id: colorMappingSettingsLoader
@@ -331,7 +359,7 @@ Item {
         visible: useSeparateStreamSettingsWindows && displaySettingsRect.opacity > 0.0
         transientParent: Chiaki.window
         flags: Qt.Dialog | Qt.FramelessWindowHint
-        color: Material.background
+        color: "#132124"
         modality: Qt.NonModal
         x: Math.round(root.mapToGlobal(0, 0).x)
         y: Math.round(root.mapToGlobal(0, 0).y)
@@ -361,7 +389,7 @@ Item {
         visible: useSeparateStreamSettingsWindows && placeboSettingsRect.opacity > 0.0
         transientParent: Chiaki.window
         flags: Qt.Dialog | Qt.FramelessWindowHint
-        color: Material.background
+        color: "#132124"
         modality: Qt.NonModal
         x: Math.round(root.mapToGlobal(0, 0).x)
         y: Math.round(root.mapToGlobal(0, 0).y)
@@ -391,7 +419,7 @@ Item {
         visible: useSeparateStreamSettingsWindows && colorMappingSettingsRect.opacity > 0.0
         transientParent: Chiaki.window
         flags: Qt.Dialog | Qt.FramelessWindowHint
-        color: Material.background
+        color: "#132124"
         modality: Qt.NonModal
         x: Math.round(root.mapToGlobal(0, 0).x)
         y: Math.round(root.mapToGlobal(0, 0).y)
@@ -421,7 +449,7 @@ Item {
             horizontalCenter: parent.horizontalCenter
             bottomMargin: 30
         }
-        color: Material.accent
+        color: "#94e6cd"
         width: errorLayout.width + 40
         height: errorLayout.height + 20
         radius: 8
@@ -462,7 +490,6 @@ Item {
         x: Math.round((root.width - width) / 2)
         y: Math.round((root.height - height) / 2)
         modal: true
-        Material.roundedScale: Material.MediumScale
         onOpened: infoDialogLabel.forceActiveFocus(Qt.TabFocusReason)
         onClosed: {
             if (restoreFocusItem)
@@ -472,7 +499,6 @@ Item {
 
         Component.onCompleted: {
             header.horizontalAlignment = Text.AlignHCenter;
-            header.background = null;
         }
 
         ColumnLayout {
@@ -489,11 +515,9 @@ Item {
 
                 Button {
                     text: qsTr("OK")
-                    Material.background: Material.accent
                     flat: true
                     leftPadding: 50
                     onClicked: infoDialog.close()
-                    Material.roundedScale: Material.SmallScale
 
                     Image {
                         anchors {
@@ -564,7 +588,7 @@ Item {
 
     Component {
         id: mainViewComponent
-        MainView { }
+        MainView { objectName: "tvHome" }
     }
 
     Component {

@@ -40,6 +40,7 @@ Q_DECLARE_LOGGING_CATEGORY(chiakiGui);
 class Settings;
 class StreamSession;
 class QmlBackend;
+class TvMenu;
 class QOffscreenSurface;
 class QOpenGLContext;
 class QOpenGLFramebufferObject;
@@ -143,9 +144,18 @@ public:
 
     QmlBackend *getBackend();
 
+    void beginPictureTrial();
+    void compareSavedPicture(bool saved);
+    void endPictureTrial(bool keep);
+    QSize sourceVideoSize() const { return source_video_size; }
+    int pictureDetail() const { return picture_detail.loadRelaxed(); }
+    void setPictureDetail(int strength);
     VideoPreset videoPreset() const;
     void setVideoPreset(VideoPreset mode);
 
+    Q_INVOKABLE void removeTvRoute(const QString &id);
+    Q_INVOKABLE bool hasTvMenu() const;
+    Q_INVOKABLE bool togglePictureMenu();
     Q_INVOKABLE void grabInput();
     Q_INVOKABLE void releaseInput();
     Q_INVOKABLE void requestOverlayUpdate();
@@ -320,11 +330,16 @@ private:
     bool is_stream_window_adjustable = false;
     QAtomicInteger<int> dropped_frames_current = 0;
     bool going_full = false;
-    VideoMode video_mode = VideoMode::Normal;
-    float zoom_factor = 0;
-    VideoPreset video_preset = VideoPreset::HighQuality;
+    std::atomic<VideoMode> video_mode = VideoMode::Normal;
+    std::atomic<float> zoom_factor = 0;
+    QSize source_video_size{0, 0};
+    QAtomicInteger<int> picture_detail = 0;
+    std::atomic<VideoPreset> video_preset = VideoPreset::HighQuality;
     Settings *settings = {};
 
+#ifdef CHIAKI_HAVE_TV_MENU
+    TvMenu *tv_menu = nullptr;
+#endif
     QmlBackend *backend = {};
     StreamSession *session = {};
     AVBufferRef *vulkan_hw_dev_ctx = nullptr;
@@ -462,7 +477,8 @@ private:
     VkPhysicalDeviceProperties vk_device_props = {};
     VkPhysicalDeviceDriverProperties vk_device_driver_props = {};
     pl_options renderparams_opts = {};
-    bool renderparams_changed = false;
+    std::atomic_bool renderparams_changed = false;
+    const struct pl_hook *detail_hook = nullptr;
     const struct pl_hook *fsr_hook = nullptr;
     const struct pl_hook *fsrcnnx_hook_8 = nullptr;
     const struct pl_hook *fsrcnnx_hook_16 = nullptr;

@@ -1,3 +1,4 @@
+#include <QPalette>
 
 // Use the native entry point instead of SDL's WinMain wrapper.
 #ifdef CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER
@@ -85,8 +86,13 @@ int real_main(int argc, char *argv[])
 	// The Vulkan loader also reads Homebrew's driver folder, so with Homebrew's molten-vk installed
 	// the app loaded a second MoltenVK beside its own and listed every GPU twice. Use only the
 	// bundled one. Setting any of these variables yourself keeps your choice.
-	const QString moltenvk_icd = QFileInfo(QString::fromLocal8Bit(argv[0])).canonicalPath()
-		+ "/../Resources/vulkan/icd.d/MoltenVK_icd.json";
+	const QString executable_dir = QFileInfo(QString::fromLocal8Bit(argv[0])).canonicalPath();
+	const QString moltenvk_icd = executable_dir + "/../Resources/vulkan/icd.d/MoltenVK_icd.json";
+	// Qt loads Vulkan by name independently from libplacebo. A deployed app
+	// carries the versioned loader inside Frameworks.
+	const QFileInfo vulkan_loader(executable_dir + "/../Frameworks/libvulkan.1.dylib");
+	if (vulkan_loader.exists() && !qEnvironmentVariableIsSet("QT_VULKAN_LIB"))
+		qputenv("QT_VULKAN_LIB", vulkan_loader.canonicalFilePath().toUtf8());
 	if(QFileInfo::exists(moltenvk_icd) && !qEnvironmentVariableIsSet("VK_DRIVER_FILES")
 		&& !qEnvironmentVariableIsSet("VK_ICD_FILENAMES") && !qEnvironmentVariableIsSet("VK_LOADER_DRIVERS_SELECT")
 		&& !qEnvironmentVariableIsSet("VK_LOADER_DRIVERS_DISABLE"))
@@ -142,6 +148,22 @@ int real_main(int argc, char *argv[])
 	QtWebEngineQuick::initialize();
 #endif
 	QApplication app(argc, argv);
+    QPalette palette = app.palette();
+    palette.setColor(QPalette::Window, QColor("#111d20"));
+    palette.setColor(QPalette::WindowText, QColor("#f1f7f4"));
+    palette.setColor(QPalette::Base, QColor("#0c171a"));
+    palette.setColor(QPalette::AlternateBase, QColor("#19282b"));
+    palette.setColor(QPalette::Text, QColor("#f1f7f4"));
+    palette.setColor(QPalette::Button, QColor("#233639"));
+    palette.setColor(QPalette::ButtonText, QColor("#f1f7f4"));
+    palette.setColor(QPalette::Highlight, QColor("#94e6cd"));
+    palette.setColor(QPalette::HighlightedText, QColor("#102522"));
+    palette.setColor(QPalette::BrightText, Qt::white);
+    palette.setColor(QPalette::Light, QColor("#3c5355"));
+    palette.setColor(QPalette::Mid, QColor("#526969"));
+    palette.setColor(QPalette::Dark, QColor("#0a1315"));
+    palette.setColor(QPalette::PlaceholderText, QColor("#adc0be"));
+    app.setPalette(palette);
 
 #ifdef Q_OS_MACOS
 	QGuiApplication::setWindowIcon(QIcon(":/icons/chiaking_macos.svg"));

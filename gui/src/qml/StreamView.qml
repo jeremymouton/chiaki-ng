@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
-import QtQuick.Controls.Material
 import QtQuick.Window
 
 import org.streetpea.chiaking
@@ -19,6 +18,44 @@ Item {
     property bool advancedStreamControls: false
     readonly property int streamMenuHeight: advancedStreamControls ? Math.min(height, 200) : Math.min(height, Math.max(310, height * 0.60))
     onStreamMenuHeightChanged: updateSeparateMenuGeometry()
+    property string tvPrompt: ""
+    readonly property var tvForm: {
+        if (tvPrompt === "stop")
+            return {id:"stop",title:qsTr("Disconnect from your console?"),
+                actions:[{id:"back",label:qsTr("Resume playing")},{id:"leave",label:qsTr("Disconnect")},{id:"sleep",label:qsTr("Put console in rest mode")}]};
+        if (tvPrompt === "pin")
+            return {id:"pin",title:qsTr("Enter console login PIN"),
+                fields:[{id:"pin",label:qsTr("Four-digit PIN"),type:"pin",max:4,pattern:"[0-9]{4}",required:true}],
+                actions:[{id:"submit",label:qsTr("Unlock"),validate:true},{id:"back",label:qsTr("Disconnect")}]};
+        if (sessionError)
+            return {id:"sessionError",title:errorTitleLabel.text,text:errorTextLabel.text,actions:[{id:"back",label:qsTr("Return to console")}]};
+        if (Chiaki.session && sessionLoading && !Chiaki.window.hasVideo && !Chiaki.window.loadingTransitionComplete)
+            return {id:"startingStream",title:qsTr("Connecting to your console"),
+                text:qsTr("Waiting for the first video frame."),actions:[{id:"back",label:qsTr("Cancel connection")}]};
+        if (Chiaki.session && (Chiaki.settings.audioVideoDisabled & 0x02))
+            return {id:"audioSession", title:qsTr("Connected to your console"),text:qsTr("Video is disabled for this session."),
+                actions:[{id:"sound",label:qsTr("Stream controls")},{id:"back",label:qsTr("Disconnect")}]};
+        return {};
+    }
+    function setTvPrompt(prompt) {
+        if (!tvPrompt && prompt) Chiaki.window.grabInput();
+        else if (tvPrompt && !prompt) Chiaki.window.releaseInput();
+        tvPrompt = prompt;
+    }
+    function tvSubmit(action, fields) {
+        if (tvPrompt === "pin") {
+            if (action === "submit" && /^[0-9]{4}$/.test(fields.pin)) {
+                setTvPrompt(""); Chiaki.enterPin(fields.pin);
+            } else if (action === "back") { setTvPrompt(""); Chiaki.stopSession(false); }
+        } else if (tvPrompt === "stop") {
+            setTvPrompt("");
+            if (action === "leave" || action === "sleep") Chiaki.stopSession(action === "sleep");
+        } else if (sessionError && action === "back") root.showMainView();
+        else if (action === "back") Chiaki.window.close();
+        else if (action === "sound") Chiaki.window.togglePictureMenu();
+    }
+    Component.onDestruction: if (tvPrompt && Chiaki.window) setTvPrompt("")
+
     function setAdvancedControls(advanced) {
         advancedStreamControls = advanced;
         if (!useSeparateMenuWindow) {
@@ -281,8 +318,6 @@ Item {
             Layout.alignment: Qt.AlignCenter
             Layout.preferredHeight: 60
             text: qsTr("Go to Home Screen")
-            Material.background: activeFocus ? parent.Material.accent : undefined
-            Material.roundedScale: Material.SmallScale
             onClicked: Chiaki.sessionGoHome()
             Keys.onReturnPressed: clicked()
             Keys.onEscapePressed: clicked()
@@ -302,7 +337,6 @@ Item {
         checked: true
         opacity: networkIndicatorTimer.running ? 0.7 : 0.0
         visible: opacity
-        Material.background: Material.accent
 
         Behavior on opacity { NumberAnimation { duration: 400 } }
 
@@ -338,7 +372,7 @@ Item {
                             rightMargin: 5
                         }
                         text: parent.visible ? Chiaki.session.measuredBitrate.toFixed(1) : ""
-                        color: Material.accent
+                        color: "#94e6cd"
                         font.bold: true
                         font.pixelSize: 28
                     }
@@ -774,7 +808,7 @@ Item {
                         rightMargin: 5
                     }
                         text: visible && Chiaki.session ? Chiaki.session.measuredBitrate.toFixed(1) : ""
-                    color: Material.accent
+                    color: "#94e6cd"
                     font.bold: true
                     font.pixelSize: 28
                 }
@@ -817,7 +851,7 @@ Item {
                                 rightMargin: 5
                             }
                             text: visible ? "%1<font size=\"1\">%</font>".arg((((Chiaki.session && isFinite(Chiaki.session.averagePacketLoss)) ? Chiaki.session.averagePacketLoss : 0) * 100).toFixed(1)) : ""
-                            color: "#ef9a9a" // Material.Red
+                            color: "#ef9a9a"
                             font.bold: true
                             font.pixelSize: 18
                         }
@@ -840,7 +874,7 @@ Item {
                                 rightMargin: 5
                             }
                             text: visible ? Chiaki.window.droppedFrames : ""
-                            color: "#ef9a9a" // Material.Red
+                            color: "#ef9a9a"
                             font.bold: true
                             font.pixelSize: 18
                         }
@@ -974,8 +1008,6 @@ Item {
                     Layout.maximumHeight: 80
                     text: qsTr("Sleep")
                     font.pixelSize: 24
-                    Material.roundedScale: Material.SmallScale
-                    Material.background: activeFocus ? parent.Material.accent : undefined
                     KeyNavigation.right: noButton
                     Keys.onReturnPressed: clicked()
                     Keys.onEscapePressed: sessionStopDialog.close()
@@ -993,8 +1025,6 @@ Item {
                     Layout.maximumHeight: 80
                     text: qsTr("No")
                     font.pixelSize: 24
-                    Material.roundedScale: Material.SmallScale
-                    Material.background: activeFocus ? parent.Material.accent : undefined
                     KeyNavigation.left: sleepButton
                     Keys.onReturnPressed: clicked()
                     Keys.onEscapePressed: sessionStopDialog.close()
@@ -1039,7 +1069,7 @@ Item {
         Rectangle {
             anchors.fill: parent
             radius: 12
-            color: Material.background
+            color: "#132124"
             border.color: "#666666"
             border.width: 1
         }
@@ -1073,8 +1103,6 @@ Item {
                     Layout.maximumHeight: 80
                     text: qsTr("Sleep")
                     font.pixelSize: 24
-                    Material.roundedScale: Material.SmallScale
-                    Material.background: activeFocus ? parent.Material.accent : undefined
                     KeyNavigation.right: separateNoButton
                     Keys.onReturnPressed: clicked()
                     Keys.onEscapePressed: separateSessionStopWindow.visible = false
@@ -1091,8 +1119,6 @@ Item {
                     Layout.maximumHeight: 80
                     text: qsTr("No")
                     font.pixelSize: 24
-                    Material.roundedScale: Material.SmallScale
-                    Material.background: activeFocus ? parent.Material.accent : undefined
                     KeyNavigation.left: separateSleepButton
                     Keys.onReturnPressed: clicked()
                     Keys.onEscapePressed: separateSessionStopWindow.visible = false
@@ -1129,7 +1155,6 @@ Item {
         }
         onAccepted: Chiaki.enterPin(pinField.text)
         onRejected: Chiaki.stopSession(false)
-        Material.roundedScale: Material.MediumScale
 
         TextField {
             id: pinField
@@ -1172,7 +1197,7 @@ Item {
         Rectangle {
             anchors.fill: parent
             radius: 12
-            color: Material.background
+            color: "#132124"
             border.color: "#666666"
             border.width: 1
         }
@@ -1261,6 +1286,11 @@ Item {
         }
 
         function onSessionPinDialogRequested() {
+            if (Chiaki.window.hasTvMenu()) {
+                menuController.close();
+                view.setTvPrompt("pin");
+                return;
+            }
             if (sessionPinDialog.opened || separateSessionPinWindow.visible)
                 return;
             menuController.close();
@@ -1272,6 +1302,11 @@ Item {
         }
 
         function onSessionStopDialogRequested() {
+            if (Chiaki.window.hasTvMenu()) {
+                menuController.close();
+                view.setTvPrompt("stop");
+                return;
+            }
             if (sessionStopDialog.opened || separateSessionStopWindow.visible)
                 return;
             menuController.close();
@@ -1299,7 +1334,8 @@ Item {
         function onMenuRequested() {
             if (sessionPinDialog.opened || sessionStopDialog.opened || separateSessionPinWindow.visible || separateSessionStopWindow.visible)
                 return;
-            menuController.toggle();
+            if (!Chiaki.window.togglePictureMenu())
+                menuController.toggle();
             Chiaki.window.requestOverlayUpdate();
         }
     }

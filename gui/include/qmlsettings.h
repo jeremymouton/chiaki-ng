@@ -58,6 +58,7 @@ class QmlSettings : public QObject
     Q_PROPERTY(int windowType READ windowType WRITE setWindowType NOTIFY windowTypeChanged)
     Q_PROPERTY(uint customResolutionWidth READ customResolutionWidth WRITE setCustomResolutionWidth NOTIFY customResolutionWidthChanged)
     Q_PROPERTY(uint customResolutionHeight READ customResolutionHeight WRITE setCustomResolutionHeight NOTIFY customResolutionHeightChanged)
+    Q_PROPERTY(int pictureDetail READ pictureDetail WRITE setPictureDetail NOTIFY pictureDetailChanged)
     Q_PROPERTY(int videoPreset READ videoPreset WRITE setVideoPreset NOTIFY videoPresetChanged)
     Q_PROPERTY(int rendererBackend READ rendererBackend WRITE setRendererBackend NOTIFY rendererBackendChanged)
     Q_PROPERTY(float sZoomFactor READ sZoomFactor WRITE setSZoomFactor NOTIFY sZoomFactorChanged)
@@ -313,6 +314,8 @@ public:
     int packetLossReportedMax() const;
     void setPacketLossReportedMax(int packet_loss_reported_max);
 
+    int pictureDetail() const;
+    void setPictureDetail(int strength);
     int videoPreset() const;
     void setVideoPreset(int preset);
 
@@ -671,6 +674,7 @@ signals:
     void customResolutionWidthChanged();
     void customResolutionHeightChanged();
     void sZoomFactorChanged();
+    void pictureDetailChanged();
     void videoPresetChanged();
     void rendererBackendChanged();
     void autoConnectMacChanged();

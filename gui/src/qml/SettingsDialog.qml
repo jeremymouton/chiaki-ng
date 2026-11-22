@@ -2,7 +2,6 @@ import QtCore
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
-import QtQuick.Controls.Material
 import QtQuick.Dialogs
 
 import org.streetpea.chiaking
@@ -19,6 +18,86 @@ DialogView {
     property int selectedConsole: SettingsDialog.Console.PS5
     property bool quitControllerMapping: true
     id: dialog
+    property var tvKeyBinding: null
+    readonly property var tvForm: {
+        const back = {id:"back", label:qsTr("Back")};
+        if (entrySection === "keys") {
+            if (tvKeyBinding !== null)
+                return {id:"captureKey",title:qsTr("Press a key"),text:qsTr("Choose a keyboard key for %1. Escape cancels.").arg(tvKeyBinding.buttonName),actions:[back]};
+            return {id:"bindings",title:qsTr("Keyboard bindings"),text:qsTr("Select a controller input to change its keyboard key."),list:true,
+                actions:[back,...Chiaki.settings.controllerMapping.map(b=>({id:"key:"+b.buttonValue,label:b.buttonName,value:b.keyName || qsTr("Unassigned")})),
+                    {id:"reset",label:qsTr("Reset all keyboard bindings")}]};
+        }
+        if (entrySection === "controllers") {
+            if (controllerMappingDialog.visible)
+                return {id:"chooseController",title:qsTr("Choose a controller"),text:qsTr("Press any button on the controller you want to configure."),actions:[back]};
+            if (steamControllerMappingDialog.visible)
+                return {id:"steamController",title:qsTr("Steam Input"),text:qsTr("Use Steam to edit this controller’s mapping, or disable Steam Input to map it in Chiaki."),actions:[back]};
+            return {id:"controllerSetup",title:qsTr("Controller bindings"),text:qsTr("Use a connected controller to assign its buttons to PlayStation inputs."),
+                actions:[{id:"map",label:qsTr("Change mapping")},{id:"reset",label:qsTr("Restore default mapping")}, back]};
+        }
+        if (entrySection === "consoles") {
+            const actions=[back];
+            for (const h of Chiaki.settings.registeredHosts) {
+                const selected = h.mac === Chiaki.settings.autoConnectMac;
+                actions.push({id:"auto:"+h.mac,label:qsTr("Auto-connect to %1").arg(h.name),value:selected ? qsTr("On") : qsTr("Off")});
+                actions.push({id:"delete:"+h.mac,label:qsTr("Remove %1").arg(h.name)});
+            }
+            for (const h of Chiaki.hiddenHosts)
+                actions.push({id:"unhide:"+h.mac,label:qsTr("Show %1").arg(h.name)});
+            return {id:"manageConsoles",title:qsTr("Paired and hidden consoles"),list:true,actions};
+        }
+        if (entrySection === "config") {
+            const signedIn = !!(Chiaki.settings.psnRefreshToken && Chiaki.settings.psnAuthToken && Chiaki.settings.psnAuthTokenExpiry && Chiaki.settings.psnAccountId);
+            const actions=[back,signedIn ? {id:"logout",label:qsTr("Sign out of PSN")} : {id:"login",label:qsTr("Connect PlayStation Network")},
+                {id:"export",label:qsTr("Export settings")},{id:"import",label:qsTr("Import settings")},
+                {id:"exportPicture",label:qsTr("Export custom renderer settings")},{id:"importPicture",label:qsTr("Import custom renderer settings")},{id:"about",label:qsTr("About Chiaki-ng")}];
+            if (signedIn) actions.push({id:"refresh",label:qsTr("Refresh PSN login")});
+            if (typeof Chiaki.createSteamShortcut === "function") actions.push({id:"steam",label:qsTr("Create Steam shortcut")});
+            return {id:"account",title:qsTr("Account and configuration"),actions,list:true};
+        }
+        return {};
+    }
+    function tvSubmit(action, fields) {
+        if (action === "back") {
+            if (tvKeyBinding !== null) tvKeyBinding = null;
+            else if (controllerMappingDialog.visible) controllerMappingDialog.close();
+            else if (steamControllerMappingDialog.visible) steamControllerMappingDialog.close();
+            else close();
+            return;
+        }
+        if (entrySection === "keys") {
+            if (action === "assign" && tvKeyBinding && Number.isInteger(fields.qtKey)) {
+                Chiaki.settings.changeControllerKey(tvKeyBinding.buttonValue, fields.qtKey);
+                tvKeyBinding = null;
+            } else if (action === "reset") root.showConfirmDialog(qsTr("Reset keyboard bindings?"), qsTr("Restore all default keys for this profile."), () => Chiaki.settings.clearKeyMapping());
+            else if (action.startsWith("key:"))
+                tvKeyBinding = Chiaki.settings.controllerMapping.find(b => "key:"+b.buttonValue === action) ?? null;
+        } else if (entrySection === "controllers") {
+            if (action === "map" || action === "reset") controllerMappingDialog.show({reset:action==="reset"});
+        } else if (entrySection === "consoles") {
+            const parts=action.split(":"), mac=action.slice(parts[0].length+1);
+            const find=()=>Chiaki.settings.registeredHosts.findIndex(h=>h.mac===mac);
+            if (parts[0]==="unhide" && Chiaki.hiddenHosts.some(h=>h.mac===mac)) Chiaki.unhideHost(mac);
+            else if (parts[0]==="auto" && find()>=0) Chiaki.settings.autoConnectMac = Chiaki.settings.autoConnectMac===mac ? "" : mac;
+            else if (parts[0]==="delete" && find()>=0)
+                root.showConfirmDialog(qsTr("Remove console?"), qsTr("This console will need to be registered again."), ()=>{ const i=find(); if(i>=0) Chiaki.settings.deleteRegisteredHost(i); });
+        } else if (entrySection === "config") {
+            switch(action) {
+            case "login": root.showPSNTokenDialog(false,false); break;
+            case "refresh": Chiaki.refreshPsnToken(); break;
+            case "logout": root.showConfirmDialog(qsTr("Sign out of PSN?"),qsTr("You can still connect on your local network."),()=>{
+                Chiaki.settings.psnRefreshToken=""; Chiaki.settings.psnAuthToken=""; Chiaki.settings.psnAuthTokenExpiry=""; Chiaki.settings.psnAccountId="";
+            }); break;
+            case "export": Chiaki.settings.exportSettings(); break;
+            case "import": Chiaki.settings.importSettings(); break;
+            case "exportPicture": Chiaki.settings.exportPlaceboSettings(); break;
+            case "importPicture": Chiaki.settings.importPlaceboSettings(); break;
+            case "steam": if (typeof Chiaki.createSteamShortcut === "function") root.showSteamShortcutDialog(false); break;
+            case "about": root.showInfoDialog(qsTr("About Chiaki-ng"),qsTr("Open-source PlayStation Remote Play client. Based on Chiaki by Florian Märkl.")); break;
+            }
+        }
+    }
     title: qsTr("Settings")
     header: qsTr("* Defaults in () to right of value or marked with (Default)")
     buttonVisible: false
@@ -182,7 +261,7 @@ DialogView {
         TabBar {
             id: bar
             Component.onCompleted: {
-                const sections = { video: 1, keys: 5, controllers: 6 };
+                const sections = { video: 1, consoles: 4, keys: 5, controllers: 6, config: 8 };
                 if (dialog.entrySection in sections)
                     setCurrentIndex(sections[dialog.entrySection]);
             }
@@ -604,7 +683,6 @@ DialogView {
                                 }
                                 text: qsTr("Open")
                                 onClicked: Qt.openUrlExternally("file://" + parent.text);
-                                Material.roundedScale: Material.SmallScale
                             }
                         }
                         Label {
@@ -842,7 +920,6 @@ DialogView {
                         Layout.preferredWidth: 400
                         visible: Chiaki.settings.windowType == 1
                         text: Chiaki.settings.customResolutionWidth
-                        Material.accent: text && !validate() ? Material.Red : undefined
                         onEditingFinished: {
                             if (validate()) {
                                 Chiaki.settings.customResolutionWidth = parseInt(text);
@@ -874,7 +951,6 @@ DialogView {
                         Layout.preferredWidth: 400
                         visible: Chiaki.settings.windowType == 1
                         text: Chiaki.settings.customResolutionHeight
-                        Material.accent: text && !validate() ? Material.Red : undefined
                         onEditingFinished: {
                             if (validate()) {
                                 Chiaki.settings.customResolutionHeight = parseInt(text);
@@ -1065,7 +1141,6 @@ DialogView {
                         id: customRendererSettings
                         text: qsTr("Open")
                         onClicked: root.showPlaceboSettingsDialog()
-                        Material.roundedScale: Material.SmallScale
                         visible: Chiaki.window.videoPreset == ChiakiWindow.VideoPreset.Custom
                     }
 
@@ -1080,7 +1155,6 @@ DialogView {
                         id: displaySettings
                         text: qsTr("Open")
                         onClicked: root.showDisplaySettingsDialog()
-                        Material.roundedScale: Material.SmallScale
                         lastInFocusChain: true
                     }
 
@@ -1915,7 +1989,6 @@ DialogView {
                             firstInFocusChain: true
                             text: qsTr("Register New")
                             onClicked: root.showRegistDialog("255.255.255.255", true)
-                            Material.roundedScale: Material.SmallScale
                         }
 
                         Label {
@@ -2028,7 +2101,6 @@ DialogView {
                                 Button {
                                     property bool firstInFocusChain: false
                                     property bool lastInFocusChain: index > consolesView.count + hiddenConsolesView.count - 2
-                                    Material.background: visualFocus ? Material.accent : undefined
 
                                     Component.onDestruction: {
                                         if (visualFocus) {
@@ -2105,8 +2177,6 @@ DialogView {
                                     }
                                     text: qsTr("Delete")
                                     onClicked: root.showConfirmDialog(qsTr("Delete Console"), qsTr("Are you sure you want to delete this console?"), () => Chiaki.settings.deleteRegisteredHost(index));
-                                    Material.roundedScale: Material.SmallScale
-                                    Material.accent: Material.Red
                                 }
                             }
                         }
@@ -2141,7 +2211,6 @@ DialogView {
                                 Button {
                                     property bool firstInFocusChain: false
                                     property bool lastInFocusChain: index > hiddenConsolesView.count - 2
-                                    Material.background: visualFocus ? Material.accent : undefined
 
                                     Component.onDestruction: {
                                         if (visualFocus) {
@@ -2188,8 +2257,6 @@ DialogView {
                                     }
                                     text: qsTr("Unhide")
                                     onClicked: root.showConfirmDialog(qsTr("Unhide Console"), qsTr("Are you sure you want to unhide this console?"), () => Chiaki.unhideHost(modelData.mac));
-                                    Material.roundedScale: Material.SmallScale
-                                    Material.accent: Material.Red
                                 }
                             }
                         }
@@ -2242,8 +2309,6 @@ DialogView {
                             property bool firstInFocusChain: true
                             property bool lastInFocusChain: false
                             onClicked: Chiaki.settings.clearKeyMapping()
-                            Material.roundedScale: Material.SmallScale
-                            Material.background: visualFocus ? Material.accent : undefined
                             onActiveFocusChanged: if (activeFocus) keysFlick.ensureItemVisible(this)
 
                             Component.onDestruction: {
@@ -2304,8 +2369,6 @@ DialogView {
                             Layout.alignment: Qt.AlignRight
                             property bool firstInFocusChain: false
                             property bool lastInFocusChain: false
-                            Material.roundedScale: Material.SmallScale
-                            Material.background: visualFocus ? Material.accent : undefined
                             onActiveFocusChanged: if (activeFocus) keysFlick.ensureItemVisible(this)
 
                             Component.onDestruction: {
@@ -2376,8 +2439,6 @@ DialogView {
                             Layout.alignment: Qt.AlignRight
                             property bool firstInFocusChain: false
                             property bool lastInFocusChain: false
-                            Material.roundedScale: Material.SmallScale
-                            Material.background: visualFocus ? Material.accent : undefined
                             onActiveFocusChanged: if (activeFocus) keysFlick.ensureItemVisible(this)
 
                             Component.onDestruction: {
@@ -2448,8 +2509,6 @@ DialogView {
                                     Layout.preferredWidth: 170
                                     Layout.preferredHeight: 52
                                     text: modelData.keyName
-                                    Material.roundedScale: Material.SmallScale
-                                    Material.background: visualFocus ? Material.accent : undefined
                                     onActiveFocusChanged: if (activeFocus) keysFlick.ensureItemVisible(this)
                                     Component.onDestruction: {
                                         if (visualFocus) {
@@ -2899,7 +2958,6 @@ DialogView {
                             onClicked: {
                                 root.showPSNTokenDialog(false)
                             }
-                            Material.roundedScale: Material.SmallScale
                             visible: !Chiaki.settings.psnRefreshToken || !Chiaki.settings.psnAuthToken || !Chiaki.settings.psnAuthTokenExpiry || !Chiaki.settings.psnAccountId
                         }
 
@@ -2920,7 +2978,6 @@ DialogView {
                                 Chiaki.settings.psnAccountId = ""
                                 openPsnLogin.forceActiveFocus(Qt.TabFocusReason);
                             }
-                            Material.roundedScale: Material.SmallScale
                             visible: Chiaki.settings.psnRefreshToken && Chiaki.settings.psnAuthToken && Chiaki.settings.psnAuthTokenExpiry && Chiaki.settings.psnAccountId
                         }
 
@@ -3050,7 +3107,6 @@ DialogView {
                             onClicked: {
                                 root.showProfileDialog()
                             }
-                            Material.roundedScale: Material.SmallScale
                         }
 
                     C.Button {
@@ -3059,7 +3115,6 @@ DialogView {
                         onClicked: {
                             Chiaki.settings.exportSettings();
                         }
-                        Material.roundedScale: Material.SmallScale
                     }
 
                     C.Button {
@@ -3068,14 +3123,12 @@ DialogView {
                         onClicked: {
                             Chiaki.settings.importSettings();
                         }
-                        Material.roundedScale: Material.SmallScale
                     }
 
                     C.Button {
                         id: aboutButton
                         text: qsTr("About %1-ng").arg(Qt.application.name)
                         onClicked: aboutDialog.open()
-                        Material.roundedScale: Material.SmallScale
                     }
 
                     C.CheckBox {
@@ -3137,7 +3190,6 @@ DialogView {
             title: qsTr("About %1-ng").arg(Qt.application.name)
             modal: true
             standardButtons: Dialog.Ok
-            Material.roundedScale: Material.MediumScale
             onAboutToHide: aboutButton.forceActiveFocus(Qt.TabFocusReason)
 
             RowLayout {
@@ -3197,7 +3249,6 @@ DialogView {
                 keyLabel.focus = false;
                 focus = false;
             }
-            Material.roundedScale: Material.MediumScale
 
             function show(opts) {
                 buttonValue = opts.value;
@@ -3252,7 +3303,6 @@ DialogView {
                 else
                     quitControllerMapping = true;
             }
-            Material.roundedScale: Material.MediumScale
 
             function show(opts) {
                 resetMapping = opts.reset;
@@ -3284,7 +3334,6 @@ DialogView {
                     controllerMappingChange.forceActiveFocus(Qt.TabFocusReason);
                 focus = false;
             }
-            Material.roundedScale: Material.MediumScale
 
             Label {
                 id: steamLabel

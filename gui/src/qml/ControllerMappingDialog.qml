@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
-import QtQuick.Controls.Material
 
 import org.streetpea.chiaking
 
@@ -9,6 +8,28 @@ import "controls" as C
 
 DialogView {
     id: dialog
+    readonly property var tvForm: {
+        if (buttonDialog.visible)
+            return {id:"mapButton",title:qsTr("Press a controller input"),text:qsTr("Press the physical control to assign."),actions:[{id:"back",label:qsTr("Cancel")}]};
+        const actions=[{id:"back",label:qsTr("Back")},{id:"analog",label:qsTr("Analog stick mapping"),value:Chiaki.enableAnalogStickMapping ? qsTr("On") : qsTr("Off")}];
+        if (Chiaki.controllerMappingAltered) actions.push({id:"save",label:qsTr("Save mapping")});
+        for (const [i,b] of Chiaki.currentControllerMapping.entries()) {
+            for (const slot of [0,1])
+                actions.push({id:"map:"+i+":"+slot,label:slot===0 ? b.buttonName : qsTr("%1 alternate").arg(b.buttonName),
+                    value:b.physicalButton[slot] || qsTr("Unassigned")});
+        }
+        return {id:"controllerMap",title:Chiaki.currentControllerType || qsTr("Controller mapping"),actions,list:true};
+    }
+    function tvSubmit(action,fields) {
+        if (buttonDialog.visible) { if (action==="back") buttonDialog.close(); return; }
+        if (action==="back") { close(); return; }
+        if (action==="save" && buttonEnabled) accepted();
+        else if (action==="analog") Chiaki.enableAnalogStickMapping=!Chiaki.enableAnalogStickMapping;
+        else if (action.startsWith("map:")) {
+            const parts=action.split(":"),i=Number(parts[1]),slot=Number(parts[2]),b=Chiaki.currentControllerMapping[i];
+            if (b && (slot===0 || slot===1)) buttonDialog.show({value:b.buttonValue, buttonIndex:slot, mappingIndex:i});
+        }
+    }
     property bool finalClosing: false
     property bool quitButtonMapping: true
     title: Chiaki.currentControllerType
@@ -105,7 +126,6 @@ DialogView {
                             if(modelData.physicalButton.length > 0)
                                 modelData.physicalButton[0]
                         }
-                        Material.background: visualFocus ? Material.accent : undefined
 
                         Component.onDestruction: {
                             if (visualFocus) {
@@ -176,7 +196,6 @@ DialogView {
                                     break;
                             }
                         }
-                        Material.roundedScale: Material.SmallScale
                         onClicked: {
                             buttonDialog.show({
                                 value: modelData.buttonValue,
@@ -194,7 +213,6 @@ DialogView {
                             if(modelData.physicalButton.length > 1)
                                 modelData.physicalButton[1]
                         }
-                        Material.background: visualFocus ? Material.accent : undefined
 
                         Component.onDestruction: {
                             if (visualFocus) {
@@ -263,7 +281,6 @@ DialogView {
                                     break;
                             }
                         }
-                        Material.roundedScale: Material.SmallScale
                         onClicked: {
                             buttonDialog.show({
                                 value: modelData.buttonValue,
@@ -314,7 +331,6 @@ DialogView {
                 buttonLabel.focus = false;
                 focus = false;
             }
-            Material.roundedScale: Material.MediumScale
 
             function show(opts) {
                 buttonValue = opts.value;

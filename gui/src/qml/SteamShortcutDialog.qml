@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
-import QtQuick.Controls.Material
 
 import org.streetpea.chiaking
 
@@ -12,6 +11,25 @@ DialogView {
     property bool opening: false
     property bool succeeded: false
     property bool fromReminder
+    readonly property var tvForm: restartDialog.visible ? ({
+        id:"steamRestart",title:qsTr("Restart Steam"),text:restartArea.text,actions:[{id:"back",label:qsTr("Done")}]
+    }) : logDialog.visible ? ({
+        id:"steamProgress",title:qsTr("Creating shortcut"),text:logArea.text,actions:[{id:"back",label:qsTr("Close")}]
+    }) : ({
+        id:"steam",title:qsTr("Create Steam shortcut"),
+        fields:[{id:"name",label:qsTr("Game name"),value:name.text,required:true},{id:"options",label:qsTr("Launch options"),value:options.text}],
+        text:shortcutGrid.steamBasePath,actions:[{id:"save",label:qsTr("Create"),validate:true},{id:"path",label:qsTr("Choose Steam folder")},{id:"back",label:qsTr("Cancel")}]
+    })
+    function tvSubmit(action, fields) {
+        if (restartDialog.visible) { if (action==="back") restartDialog.close(); return; }
+        if (logDialog.visible) { if (action==="back") logDialog.close(); return; }
+        if (action==="back") close();
+        else if (action==="path") choosePathButton.clicked();
+        else if (action==="save") {
+            name.text=String(fields.name||"").trim(); options.text=String(fields.options||"").trim();
+            if (buttonEnabled) accepted();
+        }
+    }
     title: qsTr("Create Non-Steam Game")
     buttonText: qsTr("Create")
     buttonEnabled: name.text.trim() && !opening
@@ -101,7 +119,6 @@ DialogView {
                 onClicked: {
                     shortcutGrid.steamBasePath = Chiaki.settings.chooseSteamBasePath();
                 }
-                Material.roundedScale: Material.SmallScale
             }
         }
 
@@ -115,7 +132,6 @@ DialogView {
                 modal: true
                 closePolicy: Popup.NoAutoClose
                 standardButtons: Dialog.Cancel
-                Material.roundedScale: Material.MediumScale
                 onOpened: logArea.forceActiveFocus(Qt.TabFocusReason)
                 onClosed: if(succeeded) { restartDialog.open(); }
 
@@ -168,7 +184,6 @@ DialogView {
             modal: true
             closePolicy: Popup.NoAutoClose
             standardButtons: Dialog.Close
-            Material.roundedScale: Material.MediumScale
             onOpened: restartArea.forceActiveFocus(Qt.TabFocusReason)
             onClosed: dialog.close()
 

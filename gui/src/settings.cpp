@@ -330,18 +330,79 @@ void Settings::ExportPlaceboSettings(QString filepath)
     }
 }
 
+QVariant Settings::pictureOption(const QString &key, const QVariant &fallback) const
+{
+    QMutexLocker lock(&picture_mutex);
+    const auto edit = picture_edits.constFind(key);
+    if (picture_trial && !show_saved_picture && edit != picture_edits.cend())
+        return edit->isValid() ? edit.value() : fallback;
+    const auto &store = key.startsWith("placebo_settings/") ? placebo_settings : settings;
+    return store.value(key, fallback);
+}
+
+void Settings::savePictureOption(const QString &key, const QVariant &value)
+{
+    auto &store = key.startsWith("placebo_settings/") ? placebo_settings : settings;
+    if (value.isValid())
+        store.setValue(key, value);
+    else
+        store.remove(key);
+}
+
+void Settings::setPictureOption(const QString &key, const QVariant &value)
+{
+    QMutexLocker lock(&picture_mutex);
+    if (picture_trial)
+        picture_edits.insert(key, value);
+    else
+        savePictureOption(key, value);
+}
+
+void Settings::BeginPictureTrial()
+{
+    QMutexLocker lock(&picture_mutex);
+    picture_edits.clear();
+    picture_trial = true;
+    show_saved_picture = false;
+}
+
+void Settings::CompareSavedPicture(bool saved)
+{
+    QMutexLocker lock(&picture_mutex);
+    show_saved_picture = saved;
+}
+
+void Settings::EndPictureTrial(bool keep)
+{
+    QMutexLocker lock(&picture_mutex);
+    if (keep) {
+        for (auto it = picture_edits.cbegin(); it != picture_edits.cend(); ++it)
+            savePictureOption(it.key(), it.value());
+    }
+    picture_edits.clear();
+    picture_trial = false;
+    show_saved_picture = false;
+}
+
 QMap<QString, QString> Settings::GetPlaceboValues()
 {
-	placebo_settings.beginGroup("placebo_settings");
-	QStringList keys = placebo_settings.allKeys();
-	keys.removeOne("version");
-	QMap<QString, QString> placeboMap;
-	foreach (const QString &key, keys)
-	{
-		placeboMap.insert(key, placebo_settings.value(key).toString());
-	}
-	placebo_settings.endGroup();
-	return placeboMap;
+    QMutexLocker lock(&picture_mutex);
+    const QString prefix = QStringLiteral("placebo_settings/");
+    QMap<QString, QString> result;
+    for (const QString &key : placebo_settings.allKeys()) {
+        if (key.startsWith(prefix))
+            result.insert(key.mid(prefix.size()), placebo_settings.value(key).toString());
+    }
+    if (picture_trial && !show_saved_picture) {
+        for (auto it = picture_edits.cbegin(); it != picture_edits.cend(); ++it) {
+            if (!it.key().startsWith(prefix)) continue;
+            const QString key = it.key().mid(prefix.size());
+            if (it.value().isValid()) result.insert(key, it.value().toString());
+            else result.remove(key);
+        }
+    }
+    result.remove("version");
+    return result;
 }
 
 void Settings::ImportSettings(QString filepath)
@@ -687,6 +748,16 @@ static const QMap<PlaceboPreset, QString> placebo_preset_values = {
 };
 
 static const PlaceboPreset placebo_preset_default = PlaceboPreset::HighQuality;
+
+int Settings::GetPictureDetail() const
+{
+    return qBound(0, settings.value("settings/picture_detail", 0).toInt(), 100);
+}
+
+void Settings::SetPictureDetail(int strength)
+{
+    settings.setValue("settings/picture_detail", qBound(0, strength, 100));
+}
 
 PlaceboPreset Settings::GetPlaceboPreset() const
 {
@@ -1176,42 +1247,42 @@ void Settings::SetSuspendAction(SuspendAction action)
 
 int Settings::GetDisplayTargetContrast() const
 {
-	return settings.value("settings/display_target_contrast", 0).toInt();
+	return pictureOption("settings/display_target_contrast", 0).toInt();
 }
 
 void Settings::SetDisplayTargetContrast(int contrast)
 {
-	settings.setValue("settings/display_target_contrast", contrast);
+	setPictureOption("settings/display_target_contrast", contrast);
 }
 
 int Settings::GetDisplayTargetPeak() const
 {
-	return settings.value("settings/display_target_peak", 0).toInt();
+	return pictureOption("settings/display_target_peak", 0).toInt();
 }
 
 void Settings::SetDisplayTargetPeak(int peak)
 {
-	settings.setValue("settings/display_target_peak", peak);
+	setPictureOption("settings/display_target_peak", peak);
 }
 
 int Settings::GetDisplayTargetTrc() const
 {
-	return settings.value("settings/display_target_trc", 0).toInt();
+	return pictureOption("settings/display_target_trc", 0).toInt();
 }
 
 void Settings::SetDisplayTargetTrc(int trc)
 {
-	settings.setValue("settings/display_target_trc", trc);
+	setPictureOption("settings/display_target_trc", trc);
 }
 
 int Settings::GetDisplayTargetPrim() const
 {
-	return settings.value("settings/display_target_prim", 0).toInt();
+	return pictureOption("settings/display_target_prim", 0).toInt();
 }
 
 void Settings::SetDisplayTargetPrim(int prim)
 {
-	settings.setValue("settings/display_target_prim", prim);
+	setPictureOption("settings/display_target_prim", prim);
 }
 
 
@@ -1236,26 +1307,26 @@ static const PlaceboUpscaler placebo_upscaler_default = PlaceboUpscaler::EwaLanc
 
 PlaceboUpscaler Settings::GetPlaceboUpscaler() const
 {
-	auto v = placebo_settings.value("placebo_settings/upscaler", placebo_upscaler_values[placebo_upscaler_default]).toString();
+	auto v = pictureOption("placebo_settings/upscaler", placebo_upscaler_values[placebo_upscaler_default]).toString();
 	return placebo_upscaler_values.key(v, placebo_upscaler_default);
 }
 
 void Settings::SetPlaceboUpscaler(PlaceboUpscaler upscaler)
 {
-	placebo_settings.setValue("placebo_settings/upscaler", placebo_upscaler_values[upscaler]);
+	setPictureOption("placebo_settings/upscaler", placebo_upscaler_values[upscaler]);
 }
 
 static const PlaceboUpscaler placebo_plane_upscaler_default = PlaceboUpscaler::None;
 
 PlaceboUpscaler Settings::GetPlaceboPlaneUpscaler() const
 {
-	auto v = placebo_settings.value("placebo_settings/plane_upscaler", placebo_upscaler_values[placebo_plane_upscaler_default]).toString();
+	auto v = pictureOption("placebo_settings/plane_upscaler", placebo_upscaler_values[placebo_plane_upscaler_default]).toString();
 	return placebo_upscaler_values.key(v, placebo_plane_upscaler_default);
 }
 
 void Settings::SetPlaceboPlaneUpscaler(PlaceboUpscaler upscaler)
 {
-	placebo_settings.setValue("placebo_settings/plane_upscaler", placebo_upscaler_values[upscaler]);
+	setPictureOption("placebo_settings/plane_upscaler", placebo_upscaler_values[upscaler]);
 }
 
 static const QMap<PlaceboDownscaler, QString> placebo_downscaler_values = {
@@ -1274,106 +1345,106 @@ static const PlaceboDownscaler placebo_downscaler_default = PlaceboDownscaler::H
 
 PlaceboDownscaler Settings::GetPlaceboDownscaler() const
 {
-	auto v = placebo_settings.value("placebo_settings/downscaler", placebo_downscaler_values[placebo_downscaler_default]).toString();
+	auto v = pictureOption("placebo_settings/downscaler", placebo_downscaler_values[placebo_downscaler_default]).toString();
 	return placebo_downscaler_values.key(v, placebo_downscaler_default);
 }
 
 void Settings::SetPlaceboDownscaler(PlaceboDownscaler downscaler)
 {
-	placebo_settings.setValue("placebo_settings/downscaler", placebo_downscaler_values[downscaler]);
+	setPictureOption("placebo_settings/downscaler", placebo_downscaler_values[downscaler]);
 }
 
 static const PlaceboDownscaler placebo_plane_downscaler_default = PlaceboDownscaler::None;
 
 PlaceboDownscaler Settings::GetPlaceboPlaneDownscaler() const
 {
-	auto v = placebo_settings.value("placebo_settings/plane_downscaler", placebo_downscaler_values[placebo_plane_downscaler_default]).toString();
+	auto v = pictureOption("placebo_settings/plane_downscaler", placebo_downscaler_values[placebo_plane_downscaler_default]).toString();
 	return placebo_downscaler_values.key(v, placebo_plane_downscaler_default);
 }
 
 void Settings::SetPlaceboPlaneDownscaler(PlaceboDownscaler downscaler)
 {
-	placebo_settings.setValue("placebo_settings/plane_downscaler", placebo_downscaler_values[downscaler]);
+	setPictureOption("placebo_settings/plane_downscaler", placebo_downscaler_values[downscaler]);
 }
 
 PlaceboFrameMixer Settings::GetPlaceboFrameMixer() const
 {
-	auto v = settings.value(frame_mixer_key, placebo_frame_mixer_values[placebo_frame_mixer_default]).toString().toLower();
+	auto v = pictureOption(frame_mixer_key, placebo_frame_mixer_values[placebo_frame_mixer_default]).toString().toLower();
 	return placebo_frame_mixer_lookup.value(v, placebo_frame_mixer_default);
 }
 
 void Settings::SetPlaceboFrameMixer(PlaceboFrameMixer frame_mixer)
 {
-	settings.setValue(frame_mixer_key, placebo_frame_mixer_values[frame_mixer]);
+	setPictureOption(frame_mixer_key, placebo_frame_mixer_values[frame_mixer]);
 }
 
 bool Settings::GetPlaceboDeinterlaceEnabled() const
 {
-	QString value = placebo_settings.value("placebo_settings/deinterlace", "no").toString().toLower();
+	QString value = pictureOption("placebo_settings/deinterlace", "no").toString().toLower();
 	return value == "yes";
 }
 
 void Settings::SetPlaceboDeinterlaceEnabled(bool enabled)
 {
-	placebo_settings.setValue("placebo_settings/deinterlace", enabled ? "yes" : "no");
+	setPictureOption("placebo_settings/deinterlace", enabled ? "yes" : "no");
 }
 
 PlaceboDeinterlacePreset Settings::GetPlaceboDeinterlacePreset() const
 {
-	auto v = placebo_settings.value("placebo_settings/deinterlace_preset", placebo_deinterlace_preset_values[placebo_deinterlace_preset_default]).toString();
+	auto v = pictureOption("placebo_settings/deinterlace_preset", placebo_deinterlace_preset_values[placebo_deinterlace_preset_default]).toString();
 	return placebo_deinterlace_preset_lookup.value(v, placebo_deinterlace_preset_default);
 }
 
 void Settings::SetPlaceboDeinterlacePreset(PlaceboDeinterlacePreset preset)
 {
-	placebo_settings.setValue("placebo_settings/deinterlace_preset", placebo_deinterlace_preset_values[preset]);
+	setPictureOption("placebo_settings/deinterlace_preset", placebo_deinterlace_preset_values[preset]);
 }
 
 PlaceboDeinterlaceAlgorithm Settings::GetPlaceboDeinterlaceAlgorithm() const
 {
-	auto v = placebo_settings.value("placebo_settings/deinterlace_algo", placebo_deinterlace_algo_values[placebo_deinterlace_algo_default]).toString();
+	auto v = pictureOption("placebo_settings/deinterlace_algo", placebo_deinterlace_algo_values[placebo_deinterlace_algo_default]).toString();
 	return placebo_deinterlace_algo_lookup.value(v, placebo_deinterlace_algo_default);
 }
 
 void Settings::SetPlaceboDeinterlaceAlgorithm(PlaceboDeinterlaceAlgorithm algorithm)
 {
-	placebo_settings.setValue("placebo_settings/deinterlace_algo", placebo_deinterlace_algo_values[algorithm]);
+	setPictureOption("placebo_settings/deinterlace_algo", placebo_deinterlace_algo_values[algorithm]);
 }
 
 bool Settings::GetPlaceboDeinterlaceSkipSpatial() const
 {
-	QString value = placebo_settings.value("placebo_settings/deinterlace_skip_spatial", "no").toString().toLower();
+	QString value = pictureOption("placebo_settings/deinterlace_skip_spatial", "no").toString().toLower();
 	return value == "yes";
 }
 
 void Settings::SetPlaceboDeinterlaceSkipSpatial(bool skip)
 {
-	placebo_settings.setValue("placebo_settings/deinterlace_skip_spatial", skip ? "yes" : "no");
+	setPictureOption("placebo_settings/deinterlace_skip_spatial", skip ? "yes" : "no");
 }
 
 QString Settings::GetPlaceboDeinterlacePresetValue() const
 {
-	return placebo_settings.value("placebo_settings/deinterlace_preset", placebo_deinterlace_preset_values[placebo_deinterlace_preset_default]).toString();
+	return pictureOption("placebo_settings/deinterlace_preset", placebo_deinterlace_preset_values[placebo_deinterlace_preset_default]).toString();
 }
 
 QString Settings::GetPlaceboDeinterlaceAlgorithmValue() const
 {
-	return placebo_settings.value("placebo_settings/deinterlace_algo", placebo_deinterlace_algo_values[placebo_deinterlace_algo_default]).toString();
+	return pictureOption("placebo_settings/deinterlace_algo", placebo_deinterlace_algo_values[placebo_deinterlace_algo_default]).toString();
 }
 
 float Settings::GetPlaceboAntiringingStrength() const
 {
-	return placebo_settings.value("placebo_settings/antiringing_strength", 0.0).toFloat();
+	return pictureOption("placebo_settings/antiringing_strength", 0.0).toFloat();
 }
 
 void Settings::SetPlaceboAntiringingStrength(float strength)
 {
-	placebo_settings.setValue("placebo_settings/antiringing_strength", QString("%1").arg(strength, 0, 'f', 2));
+	setPictureOption("placebo_settings/antiringing_strength", QString("%1").arg(strength, 0, 'f', 2));
 }
 
 bool Settings::GetPlaceboDebandEnabled() const
 {
-	QString value = placebo_settings.value("placebo_settings/deband", "yes").toString();
+	QString value = pictureOption("placebo_settings/deband", "yes").toString();
 	bool enabled;
 	if(value == "yes")
 		enabled = true;
@@ -1384,7 +1455,7 @@ bool Settings::GetPlaceboDebandEnabled() const
 
 void Settings::SetPlaceboDebandEnabled(bool enabled)
 {
-	placebo_settings.setValue("placebo_settings/deband", enabled ? "yes" : "no");
+	setPictureOption("placebo_settings/deband", enabled ? "yes" : "no");
 }
 
 static const QMap<PlaceboDebandPreset, QString> placebo_deband_preset_values = {
@@ -1396,61 +1467,61 @@ static const PlaceboDebandPreset placebo_deband_preset_default = PlaceboDebandPr
 
 PlaceboDebandPreset Settings::GetPlaceboDebandPreset() const
 {
-	auto v = placebo_settings.value("placebo_settings/deband_preset", placebo_deband_preset_values[placebo_deband_preset_default]).toString();
+	auto v = pictureOption("placebo_settings/deband_preset", placebo_deband_preset_values[placebo_deband_preset_default]).toString();
 	return placebo_deband_preset_values.key(v, placebo_deband_preset_default);
 }
 
 void Settings::SetPlaceboDebandPreset(PlaceboDebandPreset preset)
 {
 	if(placebo_deband_preset_values[preset].isEmpty())
-		placebo_settings.remove("placebo_settings/deband_preset");
+		setPictureOption("placebo_settings/deband_preset", QVariant());
 	else
-		placebo_settings.setValue("placebo_settings/deband_preset", placebo_deband_preset_values[preset]);
+		setPictureOption("placebo_settings/deband_preset", placebo_deband_preset_values[preset]);
 }
 
 int Settings::GetPlaceboDebandIterations() const
 {
-	return placebo_settings.value("placebo_settings/deband_iterations", 1).toInt();
+	return pictureOption("placebo_settings/deband_iterations", 1).toInt();
 }
 
 void Settings::SetPlaceboDebandIterations(int iterations)
 {
-	placebo_settings.setValue("placebo_settings/deband_iterations", iterations);
+	setPictureOption("placebo_settings/deband_iterations", iterations);
 }
 
 float Settings::GetPlaceboDebandThreshold() const
 {
-	return placebo_settings.value("placebo_settings/deband_threshold", 3.0).toFloat();
+	return pictureOption("placebo_settings/deband_threshold", 3.0).toFloat();
 }
 
 void Settings::SetPlaceboDebandThreshold(float threshold)
 {
-	placebo_settings.setValue("placebo_settings/deband_threshold",QString("%1").arg(threshold, 0, 'f', 1));
+	setPictureOption("placebo_settings/deband_threshold",QString("%1").arg(threshold, 0, 'f', 1));
 }
 
 float Settings::GetPlaceboDebandRadius() const
 {
-	return placebo_settings.value("placebo_settings/deband_radius", 16.0).toFloat();
+	return pictureOption("placebo_settings/deband_radius", 16.0).toFloat();
 }
 
 void Settings::SetPlaceboDebandRadius(float radius)
 {
-	placebo_settings.setValue("placebo_settings/deband_radius", QString("%1").arg(radius, 0, 'f', 1));
+	setPictureOption("placebo_settings/deband_radius", QString("%1").arg(radius, 0, 'f', 1));
 }
 
 float Settings::GetPlaceboDebandGrain() const
 {
-	return placebo_settings.value("placebo_settings/deband_grain", 4.0).toFloat();
+	return pictureOption("placebo_settings/deband_grain", 4.0).toFloat();
 }
 
 void Settings::SetPlaceboDebandGrain(float grain)
 {
-	placebo_settings.setValue("placebo_settings/deband_grain", QString("%1").arg(grain, 0, 'f', 1));
+	setPictureOption("placebo_settings/deband_grain", QString("%1").arg(grain, 0, 'f', 1));
 }
 
 bool Settings::GetPlaceboSigmoidEnabled() const
 {
-	QString value = placebo_settings.value("placebo_settings/sigmoid", "yes").toString();
+	QString value = pictureOption("placebo_settings/sigmoid", "yes").toString();
 	bool enabled;
 	if(value == "yes")
 		enabled = true;
@@ -1462,9 +1533,9 @@ bool Settings::GetPlaceboSigmoidEnabled() const
 void Settings::SetPlaceboSigmoidEnabled(bool enabled)
 {
 	if(enabled)
-		placebo_settings.setValue("placebo_settings/sigmoid", "yes");
+		setPictureOption("placebo_settings/sigmoid", "yes");
 	else
-		placebo_settings.setValue("placebo_settings/sigmoid", "no");
+		setPictureOption("placebo_settings/sigmoid", "no");
 }
 
 static const QMap<PlaceboSigmoidPreset, QString> placebo_sigmoid_preset_values = {
@@ -1476,41 +1547,41 @@ static const PlaceboSigmoidPreset placebo_sigmoid_preset_default = PlaceboSigmoi
 
 PlaceboSigmoidPreset Settings::GetPlaceboSigmoidPreset() const
 {
-	auto v = placebo_settings.value("placebo_settings/sigmoid_preset", placebo_sigmoid_preset_values[placebo_sigmoid_preset_default]).toString();
+	auto v = pictureOption("placebo_settings/sigmoid_preset", placebo_sigmoid_preset_values[placebo_sigmoid_preset_default]).toString();
 	return placebo_sigmoid_preset_values.key(v, placebo_sigmoid_preset_default);
 }
 
 void Settings::SetPlaceboSigmoidPreset(PlaceboSigmoidPreset preset)
 {
 	if(placebo_sigmoid_preset_values[preset].isEmpty())
-		placebo_settings.remove("placebo_settings/sigmoid_preset");
+		setPictureOption("placebo_settings/sigmoid_preset", QVariant());
 	else
-		placebo_settings.setValue("placebo_settings/sigmoid_preset", placebo_sigmoid_preset_values[preset]);
+		setPictureOption("placebo_settings/sigmoid_preset", placebo_sigmoid_preset_values[preset]);
 }
 
 float Settings::GetPlaceboSigmoidCenter() const
 {
-	return placebo_settings.value("placebo_settings/sigmoid_center", 0.75).toFloat();
+	return pictureOption("placebo_settings/sigmoid_center", 0.75).toFloat();
 }
 
 void Settings::SetPlaceboSigmoidCenter(float center)
 {
-	placebo_settings.setValue("placebo_settings/sigmoid_center", QString("%1").arg(center, 0, 'f', 2));
+	setPictureOption("placebo_settings/sigmoid_center", QString("%1").arg(center, 0, 'f', 2));
 }
 
 float Settings::GetPlaceboSigmoidSlope() const
 {
-	return placebo_settings.value("placebo_settings/sigmoid_slope", 6.5).toFloat();
+	return pictureOption("placebo_settings/sigmoid_slope", 6.5).toFloat();
 }
 
 void Settings::SetPlaceboSigmoidSlope(float slope)
 {
-	placebo_settings.setValue("placebo_settings/sigmoid_slope", QString("%1").arg(slope, 0, 'f', 1));
+	setPictureOption("placebo_settings/sigmoid_slope", QString("%1").arg(slope, 0, 'f', 1));
 }
 
 bool Settings::GetPlaceboColorAdjustmentEnabled() const
 {
-	QString value = placebo_settings.value("placebo_settings/color_adjustment", "yes").toString();
+	QString value = pictureOption("placebo_settings/color_adjustment", "yes").toString();
 	bool enabled;
 	if(value == "yes")
 		enabled = true;
@@ -1522,9 +1593,9 @@ bool Settings::GetPlaceboColorAdjustmentEnabled() const
 void Settings::SetPlaceboColorAdjustmentEnabled(bool enabled)
 {
 	if(enabled)
-		placebo_settings.setValue("placebo_settings/color_adjustment", "yes");
+		setPictureOption("placebo_settings/color_adjustment", "yes");
 	else
-		placebo_settings.setValue("placebo_settings/color_adjustment", "no");
+		setPictureOption("placebo_settings/color_adjustment", "no");
 }
 
 static const QMap<PlaceboColorAdjustmentPreset, QString> placebo_color_adjustment_preset_values = {
@@ -1536,81 +1607,81 @@ static const PlaceboColorAdjustmentPreset placebo_color_adjustment_preset_defaul
 
 PlaceboColorAdjustmentPreset Settings::GetPlaceboColorAdjustmentPreset() const
 {
-	auto v = placebo_settings.value("placebo_settings/color_adjustment_preset", placebo_color_adjustment_preset_values[placebo_color_adjustment_preset_default]).toString();
+	auto v = pictureOption("placebo_settings/color_adjustment_preset", placebo_color_adjustment_preset_values[placebo_color_adjustment_preset_default]).toString();
 	return placebo_color_adjustment_preset_values.key(v, placebo_color_adjustment_preset_default);
 }
 
 void Settings::SetPlaceboColorAdjustmentPreset(PlaceboColorAdjustmentPreset preset)
 {
 	if(placebo_color_adjustment_preset_values[preset].isEmpty())
-		placebo_settings.remove("placebo_settings/color_adjustment_preset");
+		setPictureOption("placebo_settings/color_adjustment_preset", QVariant());
 	else
-		placebo_settings.setValue("placebo_settings/color_adjustment_preset", placebo_color_adjustment_preset_values[preset]);
+		setPictureOption("placebo_settings/color_adjustment_preset", placebo_color_adjustment_preset_values[preset]);
 }
 
 float Settings::GetPlaceboColorAdjustmentBrightness() const
 {
-	return placebo_settings.value("placebo_settings/brightness", 0.0).toFloat();
+	return pictureOption("placebo_settings/brightness", 0.0).toFloat();
 }
 
 void Settings::SetPlaceboColorAdjustmentBrightness(float brightness)
 {
-	placebo_settings.setValue("placebo_settings/brightness", QString("%1").arg(brightness, 0, 'f', 2));
+	setPictureOption("placebo_settings/brightness", QString("%1").arg(brightness, 0, 'f', 2));
 }
 
 float Settings::GetPlaceboColorAdjustmentContrast() const
 {
-	return placebo_settings.value("placebo_settings/contrast", 1.0).toFloat();
+	return pictureOption("placebo_settings/contrast", 1.0).toFloat();
 }
 
 void Settings::SetPlaceboColorAdjustmentContrast(float contrast)
 {
-	placebo_settings.setValue("placebo_settings/contrast", QString("%1").arg(contrast, 0, 'f', 1));
+	setPictureOption("placebo_settings/contrast", QString("%1").arg(contrast, 0, 'f', 1));
 }
 
 float Settings::GetPlaceboColorAdjustmentSaturation() const
 {
-	return placebo_settings.value("placebo_settings/saturation", 1.0).toFloat();
+	return pictureOption("placebo_settings/saturation", 1.0).toFloat();
 }
 
 void Settings::SetPlaceboColorAdjustmentSaturation(float saturation)
 {
-	placebo_settings.setValue("placebo_settings/saturation", QString("%1").arg(saturation, 0, 'f', 2));
+	setPictureOption("placebo_settings/saturation", QString("%1").arg(saturation, 0, 'f', 2));
 }
 
 float Settings::GetPlaceboColorAdjustmentHue() const
 {
-	return placebo_settings.value("placebo_settings/hue", 0.0).toFloat();
+	return pictureOption("placebo_settings/hue", 0.0).toFloat();
 }
 
 void Settings::SetPlaceboColorAdjustmentHue(float hue)
 {
-	placebo_settings.setValue("placebo_settings/hue", QString("%1").arg(hue, 0, 'f', 2));
+	setPictureOption("placebo_settings/hue", QString("%1").arg(hue, 0, 'f', 2));
 }
 
 float Settings::GetPlaceboColorAdjustmentGamma() const
 {
-	return placebo_settings.value("placebo_settings/gamma", 1.0).toFloat();
+	return pictureOption("placebo_settings/gamma", 1.0).toFloat();
 }
 
 void Settings::SetPlaceboColorAdjustmentGamma(float gamma)
 {
-	placebo_settings.setValue("placebo_settings/gamma", QString("%1").arg(gamma, 0, 'f', 1));
+	setPictureOption("placebo_settings/gamma", QString("%1").arg(gamma, 0, 'f', 1));
 }
 
 float Settings::GetPlaceboColorAdjustmentTemperature() const
 {
-	return placebo_settings.value("placebo_settings/temperature", 0.0).toFloat();
+	return pictureOption("placebo_settings/temperature", 0.0).toFloat();
 }
 
 void Settings::SetPlaceboColorAdjustmentTemperature(float temperature)
 {
-	placebo_settings.setValue("placebo_settings/temperature", QString("%1").arg(temperature, 0, 'f', 3));
+	setPictureOption("placebo_settings/temperature", QString("%1").arg(temperature, 0, 'f', 3));
 }
 
 bool Settings::GetPlaceboPeakDetectionEnabled() const
 {
-	QString value = placebo_settings.value("placebo_settings/peak_detect", "yes").toString();
+	QString value = pictureOption("placebo_settings/peak_detect", "yes").toString();
 	bool enabled;
 	if(value == "yes")
 		enabled = true;
@@ -1622,9 +1693,9 @@ bool Settings::GetPlaceboPeakDetectionEnabled() const
 void Settings::SetPlaceboPeakDetectionEnabled(bool enabled)
 {
 	if(enabled)
-		placebo_settings.setValue("placebo_settings/peak_detect", "yes");
+		setPictureOption("placebo_settings/peak_detect", "yes");
 	else
-		placebo_settings.setValue("placebo_settings/peak_detect", "no");
+		setPictureOption("placebo_settings/peak_detect", "no");
 }
 
 static const QMap<PlaceboPeakDetectionPreset, QString> placebo_peak_detection_preset_values = {
@@ -1637,72 +1708,72 @@ static const PlaceboPeakDetectionPreset placebo_peak_detection_preset_default = 
 
 PlaceboPeakDetectionPreset Settings::GetPlaceboPeakDetectionPreset() const
 {
-	auto v = placebo_settings.value("placebo_settings/peak_detect_preset", placebo_peak_detection_preset_values[placebo_peak_detection_preset_default]).toString();
+	auto v = pictureOption("placebo_settings/peak_detect_preset", placebo_peak_detection_preset_values[placebo_peak_detection_preset_default]).toString();
 	return placebo_peak_detection_preset_values.key(v, placebo_peak_detection_preset_default);
 }
 
 void Settings::SetPlaceboPeakDetectionPreset(PlaceboPeakDetectionPreset preset)
 {
 	if(placebo_peak_detection_preset_values[preset].isEmpty())
-		placebo_settings.remove("placebo_settings/peak_detect_preset");
+		setPictureOption("placebo_settings/peak_detect_preset", QVariant());
 	else
-		placebo_settings.setValue("placebo_settings/peak_detect_preset", placebo_peak_detection_preset_values[preset]);
+		setPictureOption("placebo_settings/peak_detect_preset", placebo_peak_detection_preset_values[preset]);
 }
 
 float Settings::GetPlaceboPeakDetectionPeakSmoothingPeriod() const
 {
-	return placebo_settings.value("placebo_settings/peak_smoothing_period", 20.0).toFloat();
+	return pictureOption("placebo_settings/peak_smoothing_period", 20.0).toFloat();
 }
 
 void Settings::SetPlaceboPeakDetectionPeakSmoothingPeriod(float period)
 {
-	placebo_settings.setValue("placebo_settings/peak_smoothing_period", QString("%1").arg(period, 0, 'f', 1));
+	setPictureOption("placebo_settings/peak_smoothing_period", QString("%1").arg(period, 0, 'f', 1));
 }
 
 float Settings::GetPlaceboPeakDetectionSceneThresholdLow() const
 {
-	return placebo_settings.value("placebo_settings/scene_threshold_low", 1.0).toFloat();
+	return pictureOption("placebo_settings/scene_threshold_low", 1.0).toFloat();
 }
 
 void Settings::SetPlaceboPeakDetectionSceneThresholdLow(float threshold_low)
 {
-	placebo_settings.setValue("placebo_settings/scene_threshold_low", QString("%1").arg(threshold_low, 0, 'f', 1));
+	setPictureOption("placebo_settings/scene_threshold_low", QString("%1").arg(threshold_low, 0, 'f', 1));
 }
 
 float Settings::GetPlaceboPeakDetectionSceneThresholdHigh() const
 {
-	return placebo_settings.value("placebo_settings/scene_threshold_high", 3.0).toFloat();
+	return pictureOption("placebo_settings/scene_threshold_high", 3.0).toFloat();
 }
 
 void Settings::SetPlaceboPeakDetectionSceneThresholdHigh(float threshold_high)
 {
-	placebo_settings.setValue("placebo_settings/scene_threshold_high", QString("%1").arg(threshold_high, 0, 'f', 1));
+	setPictureOption("placebo_settings/scene_threshold_high", QString("%1").arg(threshold_high, 0, 'f', 1));
 }
 
 float Settings::GetPlaceboPeakDetectionPeakPercentile() const
 {
-	return placebo_settings.value("placebo_settings/peak_percentile", 100.0).toFloat();
+	return pictureOption("placebo_settings/peak_percentile", 100.0).toFloat();
 }
 
 void Settings::SetPlaceboPeakDetectionPeakPercentile(float peak)
 {
-	placebo_settings.setValue("placebo_settings/peak_percentile", QString("%1").arg(peak, 0, 'f', 3));
+	setPictureOption("placebo_settings/peak_percentile", QString("%1").arg(peak, 0, 'f', 3));
 }
 
 float Settings::GetPlaceboPeakDetectionBlackCutoff() const
 {
-	return placebo_settings.value("placebo_settings/black_cutoff", 1.0).toFloat();
+	return pictureOption("placebo_settings/black_cutoff", 1.0).toFloat();
 }
 
 void Settings::SetPlaceboPeakDetectionBlackCutoff(float cutoff)
 {
-	placebo_settings.setValue("placebo_settings/black_cutoff", QString("%1").arg(cutoff, 0, 'f', 1));
+	setPictureOption("placebo_settings/black_cutoff", QString("%1").arg(cutoff, 0, 'f', 1));
 }
 
 bool Settings::GetPlaceboPeakDetectionAllowDelayedPeak() const
 {
 	bool allowed;
-	QString value = placebo_settings.value("placebo_settings/allow_delayed_peak", "no").toString();
+	QString value = pictureOption("placebo_settings/allow_delayed_peak", "no").toString();
 	if(value == "yes")
 		allowed = true;
 	else
@@ -1713,15 +1784,15 @@ bool Settings::GetPlaceboPeakDetectionAllowDelayedPeak() const
 void Settings::SetPlaceboPeakDetectionAllowDelayedPeak(bool allowed)
 {
 	if(allowed)
-		placebo_settings.setValue("placebo_settings/allow_delayed_peak", "yes");
+		setPictureOption("placebo_settings/allow_delayed_peak", "yes");
 	else
-		placebo_settings.setValue("placebo_settings/allow_delayed_peak", "no");
+		setPictureOption("placebo_settings/allow_delayed_peak", "no");
 }
 
 bool Settings::GetPlaceboColorMappingEnabled() const
 {
 	bool enabled;
-	QString value = placebo_settings.value("placebo_settings/color_map", "yes").toString();
+	QString value = pictureOption("placebo_settings/color_map", "yes").toString();
 	if(value == "yes")
 		enabled = true;
 	else
@@ -1732,9 +1803,9 @@ bool Settings::GetPlaceboColorMappingEnabled() const
 void Settings::SetPlaceboColorMappingEnabled(bool enabled)
 {
 	if(enabled)
-		placebo_settings.setValue("placebo_settings/color_map", "yes");
+		setPictureOption("placebo_settings/color_map", "yes");
 	else
-		placebo_settings.setValue("placebo_settings/color_map", "no");
+		setPictureOption("placebo_settings/color_map", "no");
 }
 
 static const QMap<PlaceboColorMappingPreset, QString> placebo_color_mapping_preset_values = {
@@ -1747,16 +1818,16 @@ static const PlaceboColorMappingPreset placebo_color_mapping_default = PlaceboCo
 
 PlaceboColorMappingPreset Settings::GetPlaceboColorMappingPreset() const
 {
-	auto v = placebo_settings.value("placebo_settings/color_map_preset", placebo_color_mapping_preset_values[placebo_color_mapping_default]).toString();
+	auto v = pictureOption("placebo_settings/color_map_preset", placebo_color_mapping_preset_values[placebo_color_mapping_default]).toString();
 	return placebo_color_mapping_preset_values.key(v, placebo_color_mapping_default);
 }
 
 void Settings::SetPlaceboColorMappingPreset(PlaceboColorMappingPreset preset)
 {
 	if(placebo_color_mapping_preset_values[preset].isEmpty())
-		placebo_settings.remove("placebo_settings/color_map_preset");
+		setPictureOption("placebo_settings/color_map_preset", QVariant());
 	else
-		placebo_settings.setValue("placebo_settings/color_map_preset", placebo_color_mapping_preset_values[preset]);
+		setPictureOption("placebo_settings/color_map_preset", placebo_color_mapping_preset_values[preset]);
 }
 
 static const QMap<PlaceboGamutMappingFunction, QString> placebo_gamut_mapping_function_values = {
@@ -1776,98 +1847,98 @@ static const PlaceboGamutMappingFunction placebo_gamut_mapping_function_default 
 
 PlaceboGamutMappingFunction Settings::GetPlaceboGamutMappingFunction() const
 {
-	auto v = placebo_settings.value("placebo_settings/gamut_mapping", placebo_gamut_mapping_function_values[placebo_gamut_mapping_function_default]).toString();
+	auto v = pictureOption("placebo_settings/gamut_mapping", placebo_gamut_mapping_function_values[placebo_gamut_mapping_function_default]).toString();
 	return placebo_gamut_mapping_function_values.key(v, placebo_gamut_mapping_function_default);
 }
 
 void Settings::SetPlaceboGamutMappingFunction(PlaceboGamutMappingFunction function)
 {
-	placebo_settings.setValue("placebo_settings/gamut_mapping", placebo_gamut_mapping_function_values[function]);
+	setPictureOption("placebo_settings/gamut_mapping", placebo_gamut_mapping_function_values[function]);
 }
 
 float Settings::GetPlaceboGamutMappingPerceptualDeadzone() const
 {
-	return placebo_settings.value("placebo_settings/perceptual_deadzone", 0.30).toFloat();
+	return pictureOption("placebo_settings/perceptual_deadzone", 0.30).toFloat();
 }
 
 void Settings::SetPlaceboGamutMappingPerceptualDeadzone(float deadzone)
 {
-	placebo_settings.setValue("placebo_settings/perceptual_deadzone", QString("%1").arg(deadzone, 0, 'f', 2));
+	setPictureOption("placebo_settings/perceptual_deadzone", QString("%1").arg(deadzone, 0, 'f', 2));
 }
 
 float Settings::GetPlaceboGamutMappingPerceptualStrength() const
 {
-	return placebo_settings.value("placebo_settings/perceptual_strength", 0.80).toFloat();
+	return pictureOption("placebo_settings/perceptual_strength", 0.80).toFloat();
 }
 
 void Settings::SetPlaceboGamutMappingPerceptualStrength(float strength)
 {
-	placebo_settings.setValue("placebo_settings/perceptual_strength", QString("%1").arg(strength, 0, 'f', 2));
+	setPictureOption("placebo_settings/perceptual_strength", QString("%1").arg(strength, 0, 'f', 2));
 }
 
 float Settings::GetPlaceboGamutMappingColorimetricGamma() const
 {
-	return placebo_settings.value("placebo_settings/colorimetric_gamma", 1.80).toFloat();
+	return pictureOption("placebo_settings/colorimetric_gamma", 1.80).toFloat();
 }
 
 void Settings::SetPlaceboGamutMappingColorimetricGamma(float gamma)
 {
-	placebo_settings.setValue("placebo_settings/colorimetric_gamma", QString("%1").arg(gamma, 0, 'f', 2));
+	setPictureOption("placebo_settings/colorimetric_gamma", QString("%1").arg(gamma, 0, 'f', 2));
 }
 
 float Settings::GetPlaceboGamutMappingSoftClipKnee() const
 {
-	return placebo_settings.value("placebo_settings/softclip_knee", 0.70).toFloat();
+	return pictureOption("placebo_settings/softclip_knee", 0.70).toFloat();
 }
 
 void Settings::SetPlaceboGamutMappingSoftClipKnee(float knee)
 {
-	placebo_settings.setValue("placebo_settings/softclip_knee", QString("%1").arg(knee, 0, 'f', 2));
+	setPictureOption("placebo_settings/softclip_knee", QString("%1").arg(knee, 0, 'f', 2));
 }
 
 float Settings::GetPlaceboGamutMappingSoftClipDesat() const
 {
-	return placebo_settings.value("placebo_settings/softclip_desat", 0.35).toFloat();
+	return pictureOption("placebo_settings/softclip_desat", 0.35).toFloat();
 }
 
 void Settings::SetPlaceboGamutMappingSoftClipDesat(float strength)
 {
-	placebo_settings.setValue("placebo_settings/softclip_desat", QString("%1").arg(strength, 0, 'f', 2));
+	setPictureOption("placebo_settings/softclip_desat", QString("%1").arg(strength, 0, 'f', 2));
 }
 
 int Settings::GetPlaceboGamutMappingLut3dSizeI() const
 {
-	return placebo_settings.value("placebo_settings/lut3d_size_I", 48).toInt();
+	return pictureOption("placebo_settings/lut3d_size_I", 48).toInt();
 }
 
 void Settings::SetPlaceboGamutMappingLut3dSizeI(int size)
 {
-	placebo_settings.setValue("placebo_settings/lut3d_size_I", size);
+	setPictureOption("placebo_settings/lut3d_size_I", size);
 }
 
 int Settings::GetPlaceboGamutMappingLut3dSizeC() const
 {
-	return placebo_settings.value("placebo_settings/lut3d_size_C", 32).toInt();
+	return pictureOption("placebo_settings/lut3d_size_C", 32).toInt();
 }
 
 void Settings::SetPlaceboGamutMappingLut3dSizeC(int size)
 {
-	placebo_settings.setValue("placebo_settings/lut3d_size_C", size);
+	setPictureOption("placebo_settings/lut3d_size_C", size);
 }
 
 int Settings::GetPlaceboGamutMappingLut3dSizeH() const
 {
-	return placebo_settings.value("placebo_settings/lut3d_size_h", 256).toInt();
+	return pictureOption("placebo_settings/lut3d_size_h", 256).toInt();
 }
 
 void Settings::SetPlaceboGamutMappingLut3dSizeH(int size)
 {
-	placebo_settings.setValue("placebo_settings/lut3d_size_h", size);
+	setPictureOption("placebo_settings/lut3d_size_h", size);
 }
 
 bool Settings::GetPlaceboGamutMappingLut3dTricubicEnabled() const
 {
-	QString value = placebo_settings.value("placebo_settings/lut3d_tricubic", "no").toString();
+	QString value = pictureOption("placebo_settings/lut3d_tricubic", "no").toString();
 	bool enabled;
 	if(value == "yes")
 		enabled = true;
@@ -1879,14 +1950,14 @@ bool Settings::GetPlaceboGamutMappingLut3dTricubicEnabled() const
 void Settings::SetPlaceboGamutMappingLut3dTricubicEnabled(bool enabled)
 {
 	if(enabled)
-		placebo_settings.setValue("placebo_settings/lut3d_tricubic", "yes");
+		setPictureOption("placebo_settings/lut3d_tricubic", "yes");
 	else
-		placebo_settings.setValue("placebo_settings/lut3d_tricubic", "no");
+		setPictureOption("placebo_settings/lut3d_tricubic", "no");
 }
 
 bool Settings::GetPlaceboGamutMappingGamutExpansionEnabled() const
 {
-	QString value = placebo_settings.value("placebo_settings/gamut_expansion", "no").toString();
+	QString value = pictureOption("placebo_settings/gamut_expansion", "no").toString();
 	bool enabled;
 	if(value == "yes")
 		enabled = true;
@@ -1898,9 +1969,9 @@ bool Settings::GetPlaceboGamutMappingGamutExpansionEnabled() const
 void Settings::SetPlaceboGamutMappingGamutExpansionEnabled(bool enabled)
 {
 	if(enabled)
-		placebo_settings.setValue("placebo_settings/gamut_expansion", "yes");
+		setPictureOption("placebo_settings/gamut_expansion", "yes");
 	else
-		placebo_settings.setValue("placebo_settings/gamut_expansion", "no");
+		setPictureOption("placebo_settings/gamut_expansion", "no");
 }
 
 static const QMap<PlaceboToneMappingFunction, QString> placebo_tone_mapping_function_values = {
@@ -1922,128 +1993,128 @@ static const PlaceboToneMappingFunction placebo_tone_mapping_function_default = 
 
 PlaceboToneMappingFunction Settings::GetPlaceboToneMappingFunction() const
 {
-	auto v = placebo_settings.value("placebo_settings/tone_mapping", placebo_tone_mapping_function_values[placebo_tone_mapping_function_default]).toString();
+	auto v = pictureOption("placebo_settings/tone_mapping", placebo_tone_mapping_function_values[placebo_tone_mapping_function_default]).toString();
 	return placebo_tone_mapping_function_values.key(v, placebo_tone_mapping_function_default);
 }
 
 void Settings::SetPlaceboToneMappingFunction(PlaceboToneMappingFunction function)
 {
-	placebo_settings.setValue("placebo_settings/tone_mapping", placebo_tone_mapping_function_values[function]);
+	setPictureOption("placebo_settings/tone_mapping", placebo_tone_mapping_function_values[function]);
 }
 
 float Settings::GetPlaceboToneMappingKneeAdaptation() const
 {
-	return placebo_settings.value("placebo_settings/knee_adaptation", 0.4).toFloat();
+	return pictureOption("placebo_settings/knee_adaptation", 0.4).toFloat();
 }
 
 void Settings::SetPlaceboToneMappingKneeAdaptation(float knee)
 {
-	placebo_settings.setValue("placebo_settings/knee_adaptation", QString("%1").arg(knee, 0, 'f', 2));
+	setPictureOption("placebo_settings/knee_adaptation", QString("%1").arg(knee, 0, 'f', 2));
 }
 
 float Settings::GetPlaceboToneMappingKneeMinimum() const
 {
-	return placebo_settings.value("placebo_settings/knee_minimum", 0.1).toFloat();
+	return pictureOption("placebo_settings/knee_minimum", 0.1).toFloat();
 }
 
 void Settings::SetPlaceboToneMappingKneeMinimum(float knee)
 {
-	placebo_settings.setValue("placebo_settings/knee_minimum", QString("%1").arg(knee, 0, 'f', 2));
+	setPictureOption("placebo_settings/knee_minimum", QString("%1").arg(knee, 0, 'f', 2));
 }
 
 float Settings::GetPlaceboToneMappingKneeMaximum() const
 {
-	return placebo_settings.value("placebo_settings/knee_maximum", 0.8).toFloat();
+	return pictureOption("placebo_settings/knee_maximum", 0.8).toFloat();
 }
 
 void Settings::SetPlaceboToneMappingKneeMaximum(float knee)
 {
-	placebo_settings.setValue("placebo_settings/knee_maximum", QString("%1").arg(knee, 0, 'f', 2));
+	setPictureOption("placebo_settings/knee_maximum", QString("%1").arg(knee, 0, 'f', 2));
 }
 
 float Settings::GetPlaceboToneMappingKneeDefault() const
 {
-	return placebo_settings.value("placebo_settings/knee_default", 0.4).toFloat();
+	return pictureOption("placebo_settings/knee_default", 0.4).toFloat();
 }
 
 void Settings::SetPlaceboToneMappingKneeDefault(float knee)
 {
-	placebo_settings.setValue("placebo_settings/knee_default", QString("%1").arg(knee, 0, 'f', 2));
+	setPictureOption("placebo_settings/knee_default", QString("%1").arg(knee, 0, 'f', 2));
 }
 
 float Settings::GetPlaceboToneMappingKneeOffset() const
 {
-	return placebo_settings.value("placebo_settings/knee_offset", 1.0).toFloat();
+	return pictureOption("placebo_settings/knee_offset", 1.0).toFloat();
 }
 
 void Settings::SetPlaceboToneMappingKneeOffset(float knee)
 {
-	placebo_settings.setValue("placebo_settings/knee_offset", QString("%1").arg(knee, 0, 'f', 2));
+	setPictureOption("placebo_settings/knee_offset", QString("%1").arg(knee, 0, 'f', 2));
 }
 
 float Settings::GetPlaceboToneMappingSlopeTuning() const
 {
-	return placebo_settings.value("placebo_settings/slope_tuning", 1.5).toFloat();
+	return pictureOption("placebo_settings/slope_tuning", 1.5).toFloat();
 }
 
 void Settings::SetPlaceboToneMappingSlopeTuning(float slope)
 {
-	placebo_settings.setValue("placebo_settings/slope_tuning", QString("%1").arg(slope, 0, 'f', 1));
+	setPictureOption("placebo_settings/slope_tuning", QString("%1").arg(slope, 0, 'f', 1));
 }
 
 float Settings::GetPlaceboToneMappingSlopeOffset() const
 {
-	return placebo_settings.value("placebo_settings/slope_offset", 0.2).toFloat();
+	return pictureOption("placebo_settings/slope_offset", 0.2).toFloat();
 }
 
 void Settings::SetPlaceboToneMappingSlopeOffset(float offset)
 {
-	placebo_settings.setValue("placebo_settings/slope_offset", QString("%1").arg(offset, 0, 'f', 2));
+	setPictureOption("placebo_settings/slope_offset", QString("%1").arg(offset, 0, 'f', 2));
 }
 
 float Settings::GetPlaceboToneMappingSplineContrast() const
 {
-	return placebo_settings.value("placebo_settings/spline_contrast", 0.5).toFloat();
+	return pictureOption("placebo_settings/spline_contrast", 0.5).toFloat();
 }
 
 void Settings::SetPlaceboToneMappingSplineContrast(float contrast)
 {
-	placebo_settings.setValue("placebo_settings/spline_contrast", QString("%1").arg(contrast, 0, 'f', 2));
+	setPictureOption("placebo_settings/spline_contrast", QString("%1").arg(contrast, 0, 'f', 2));
 }
 
 float Settings::GetPlaceboToneMappingReinhardContrast() const
 {
-	return placebo_settings.value("placebo_settings/reinhard_contrast", 0.5).toFloat();
+	return pictureOption("placebo_settings/reinhard_contrast", 0.5).toFloat();
 }
 
 void Settings::SetPlaceboToneMappingReinhardContrast(float contrast)
 {
-	placebo_settings.setValue("placebo_settings/reinhard_contrast", QString("%1").arg(contrast, 0, 'f', 2));
+	setPictureOption("placebo_settings/reinhard_contrast", QString("%1").arg(contrast, 0, 'f', 2));
 }
 
 float Settings::GetPlaceboToneMappingLinearKnee() const
 {
-	return placebo_settings.value("placebo_settings/linear_knee", 0.3).toFloat();
+	return pictureOption("placebo_settings/linear_knee", 0.3).toFloat();
 }
 
 void Settings::SetPlaceboToneMappingLinearKnee(float knee)
 {
-	placebo_settings.setValue("placebo_settings/linear_knee", QString("%1").arg(knee, 0, 'f', 2));
+	setPictureOption("placebo_settings/linear_knee", QString("%1").arg(knee, 0, 'f', 2));
 }
 
 float Settings::GetPlaceboToneMappingExposure() const
 {
-	return placebo_settings.value("placebo_settings/exposure", 1.0).toFloat();
+	return pictureOption("placebo_settings/exposure", 1.0).toFloat();
 }
 
 void Settings::SetPlaceboToneMappingExposure(float exposure)
 {
-	placebo_settings.setValue("placebo_settings/exposure", QString("%1").arg(exposure, 0, 'f', 1));
+	setPictureOption("placebo_settings/exposure", QString("%1").arg(exposure, 0, 'f', 1));
 }
 
 bool Settings::GetPlaceboToneMappingInverseToneMappingEnabled() const
 {
-	QString value = placebo_settings.value("placebo_settings/inverse_tone_mapping", "no").toString();
+	QString value = pictureOption("placebo_settings/inverse_tone_mapping", "no").toString();
 	bool enabled;
 	if(value == "yes")
 		enabled = true;
@@ -2055,9 +2126,9 @@ bool Settings::GetPlaceboToneMappingInverseToneMappingEnabled() const
 void Settings::SetPlaceboToneMappingInverseToneMappingEnabled(bool enabled)
 {
 	if(enabled)
-		placebo_settings.setValue("placebo_settings/inverse_tone_mapping", "yes");
+		setPictureOption("placebo_settings/inverse_tone_mapping", "yes");
 	else
-		placebo_settings.setValue("placebo_settings/inverse_tone_mapping", "no");
+		setPictureOption("placebo_settings/inverse_tone_mapping", "no");
 }
 
 static const QMap<PlaceboToneMappingMetadata, QString> placebo_tone_mapping_metadata_values = {
@@ -2072,43 +2143,43 @@ static const PlaceboToneMappingMetadata placebo_tone_mapping_metadata_default = 
 
 PlaceboToneMappingMetadata Settings::GetPlaceboToneMappingMetadata() const
 {
-	auto v = placebo_settings.value("placebo_settings/tone_map_metadata", placebo_tone_mapping_metadata_values[placebo_tone_mapping_metadata_default]).toString();
+	auto v = pictureOption("placebo_settings/tone_map_metadata", placebo_tone_mapping_metadata_values[placebo_tone_mapping_metadata_default]).toString();
 	return placebo_tone_mapping_metadata_values.key(v, placebo_tone_mapping_metadata_default);
 }
 
 void Settings::SetPlaceboToneMappingMetadata(PlaceboToneMappingMetadata function)
 {
-	placebo_settings.setValue("placebo_settings/tone_map_metadata", placebo_tone_mapping_metadata_values[function]);
+	setPictureOption("placebo_settings/tone_map_metadata", placebo_tone_mapping_metadata_values[function]);
 }
 
 int Settings::GetPlaceboToneMappingToneLutSize() const
 {
-	return placebo_settings.value("placebo_settings/tone_lut_size", 256).toInt();
+	return pictureOption("placebo_settings/tone_lut_size", 256).toInt();
 }
 
 void Settings::SetPlaceboToneMappingToneLutSize(int size)
 {
-	placebo_settings.setValue("placebo_settings/tone_lut_size", size);
+	setPictureOption("placebo_settings/tone_lut_size", size);
 }
 
 float Settings::GetPlaceboToneMappingContrastRecovery() const
 {
-	return placebo_settings.value("placebo_settings/contrast_recovery", 0.0).toFloat();
+	return pictureOption("placebo_settings/contrast_recovery", 0.0).toFloat();
 }
 
 void Settings::SetPlaceboToneMappingContrastRecovery(float recovery)
 {
-	placebo_settings.setValue("placebo_settings/contrast_recovery", QString("%1").arg(recovery, 0, 'f', 2));
+	setPictureOption("placebo_settings/contrast_recovery", QString("%1").arg(recovery, 0, 'f', 2));
 }
 
 float Settings::GetPlaceboToneMappingContrastSmoothness() const
 {
-	return placebo_settings.value("placebo_settings/contrast_smoothness", 3.5).toFloat();
+	return pictureOption("placebo_settings/contrast_smoothness", 3.5).toFloat();
 }
 
 void Settings::SetPlaceboToneMappingContrastSmoothness(float smoothness)
 {
-	placebo_settings.setValue("placebo_settings/contrast_smoothness", QString("%1").arg(smoothness, 0, 'f', 1));
+	setPictureOption("placebo_settings/contrast_smoothness", QString("%1").arg(smoothness, 0, 'f', 1));
 }
 
 void Settings::LoadProfiles()

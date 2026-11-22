@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
-import QtQuick.Controls.Material
 
 import org.streetpea.chiaking
 
@@ -12,6 +11,25 @@ DialogView {
     property var psnurl
     property var expired
     property bool closing: false
+    readonly property var tvForm: logDialog.visible ? ({
+        id:"accountProgress", title:qsTr("PlayStation Network"),text:logArea.text || qsTr("Connecting…"),
+        actions:[{id:"back",label:qsTr("Close")}]
+    }) : ({
+        id:"accountSetup", title:expired ? qsTr("Refresh your PSN connection") : qsTr("Connect PlayStation Network"),
+        text:nativeErrorGrid.visible ? nativeErrorLabel.text : qsTr("Sign in using your browser. When the page finishes, paste its full redirect URL to enable remote connections."),
+        fields:[{id:"url",label:qsTr("Redirect URL"),type:"secret",required:true}],
+        actions:[{id:"submit",label:qsTr("Connect account"),validate:true},{id:"browser",label:qsTr("Open browser")},{id:"back",label:qsTr("Cancel")}]
+    })
+    function tvSubmit(action, fields) {
+        if (logDialog.visible) { if (action === "back") logDialog.close(); return; }
+        if (action === "back") close();
+        else if (action === "browser") extBrowserButton.clicked();
+        else if (action === "submit" && fields.url) {
+            url.text = fields.url.trim();
+            if (Chiaki.checkPsnRedirectURL(url.text)) accepted();
+            else root.showInfoDialog(qsTr("Check the redirect URL"), qsTr("Paste the full final URL from the browser after signing in."));
+        }
+    }
     title: {
         if(expired)
             qsTr("Credentials Expired: Refresh PSN Remote Connection")
@@ -107,7 +125,6 @@ DialogView {
                             source: "qrc:/icons/l1.svg"
                         }
                         onClicked: reloadTimer.start()
-                        Material.roundedScale: Material.SmallScale
                         focusPolicy: Qt.NoFocus
                     }
                     ProgressBar {
@@ -117,7 +134,6 @@ DialogView {
                         from: 0
                         to: 100
                         value: webView.web.loadProgress
-                        Material.roundedScale: Material.SmallScale
                         focusPolicy: Qt.NoFocus
                     }
                     Button {
@@ -382,7 +398,6 @@ DialogView {
                 modal: true
                 closePolicy: Popup.NoAutoClose
                 standardButtons: Dialog.Cancel
-                Material.roundedScale: Material.MediumScale
                 onOpened: logArea.forceActiveFocus(Qt.TabFocusReason)
                 onClosed: root.showMainView();
 

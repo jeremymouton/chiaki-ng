@@ -1,13 +1,11 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Controls.Material
 
 Button {
     property bool firstInFocusChain: false
     property bool lastInFocusChain: false
     property bool sendOutput: false
 
-    Material.background: visualFocus ? Material.accent : undefined
 
     Component.onDestruction: {
         if (visualFocus) {

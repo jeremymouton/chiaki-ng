@@ -88,11 +88,29 @@ elseif(WIN32)
 	)
 endif()
 
+if(APPLE)
+    set(TV_VIEW_SOURCE src/tv/macview.mm)
+else()
+    find_package(Qt6 QUIET COMPONENTS WebEngineWidgets WebChannel)
+    if(TARGET Qt::WebEngineWidgets AND TARGET Qt::WebChannel)
+        set(TV_VIEW_SOURCE src/tv/qtview.cpp)
+    endif()
+endif()
+if(TV_VIEW_SOURCE)
+    list(APPEND SOURCE_FILES include/tvmenu.h src/tv/tvmenu.cpp src/tv/tv.qrc ${TV_VIEW_SOURCE})
+endif()
+
 add_executable(chiaki WIN32
 		${RESOURCE_FILES}
 		${SOURCE_FILES}
 )
 target_include_directories(chiaki PRIVATE include)
+if(TV_VIEW_SOURCE)
+    target_compile_definitions(chiaki PRIVATE CHIAKI_HAVE_TV_MENU)
+    if(NOT APPLE)
+        target_link_libraries(chiaki Qt::WebEngineWidgets Qt::WebChannel)
+    endif()
+endif()
 
 add_library(placebo-libav-impl src/libav_impl.c)
 target_link_libraries(placebo-libav-impl PkgConfig::LIBPLACEBO FFMPEG::avcodec FFMPEG::avutil FFMPEG::avformat)
@@ -139,7 +157,8 @@ if(NOT CHIAKI_ENABLE_FFMPEG_DECODER)
 	message(FATAL_ERROR "Chiaki GUI requires CHIAKI_ENABLE_FFMPEG_DECODER=ON")
 endif()
 if(APPLE)
-	target_link_libraries(chiaki "-framework AVFoundation" "-framework IOKit")
+	set_source_files_properties(src/tv/macview.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(chiaki "-framework WebKit" "-framework AppKit" "-framework AVFoundation" "-framework IOKit")
 endif()
 
 # set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fanalyzer")
@@ -159,3 +178,12 @@ install(TARGETS chiaki
 install(FILES chiaking.desktop DESTINATION share/applications)
 install(FILES chiaking.png DESTINATION share/icons/hicolor/512x512/apps)
 install(FILES io.github.streetpea.Chiaki4deck.appdata.xml DESTINATION share/metainfo)
+
+if(CHIAKI_ENABLE_TESTS)
+    enable_testing()
+    add_executable(chiaki-picture-trial-test tests/picturetrial.cpp
+        include/settings.h src/settings.cpp src/host.cpp)
+    target_include_directories(chiaki-picture-trial-test PRIVATE include)
+    target_link_libraries(chiaki-picture-trial-test PRIVATE chiaki-lib Qt::Gui SDL2::SDL2)
+    add_test(NAME picture-trial COMMAND chiaki-picture-trial-test)
+endif()

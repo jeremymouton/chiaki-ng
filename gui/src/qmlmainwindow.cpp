@@ -1,4 +1,7 @@
 #include "qmlmainwindow.h"
+#ifdef CHIAKI_HAVE_TV_MENU
+#include "tvmenu.h"
+#endif
 #include "qmlbackend.h"
 #include "qmlsvgprovider.h"
 #include "chiaki/log.h"
@@ -2442,7 +2445,8 @@ static bool uses_fsrcnnx(PlaceboUpscaler upscaler)
     return upscaler == PlaceboUpscaler::FSRCNNX8 || upscaler == PlaceboUpscaler::FSRCNNX16;
 }
 
-static constexpr float spatial_upscale_threshold = 1.2f;
+// Both axes must exceed the WHEN guard in the bundled FSRCNNX shaders.
+static constexpr float spatial_upscale_threshold = 1.3f;
 
 static bool uses_custom_upscale_hook(PlaceboUpscaler upscaler)
 {
@@ -2461,17 +2465,17 @@ static const struct pl_hook *select_spatial_hook(QmlMainWindow::VideoPreset pres
 
     switch (preset) {
     case QmlMainWindow::VideoPreset::HighQualitySpatial:
-        return upscale_factor >= spatial_upscale_threshold ? hook8 : fsr_hook;
+        return upscale_factor > spatial_upscale_threshold && hook8 ? hook8 : fsr_hook;
     case QmlMainWindow::VideoPreset::HighQualityAdvancedSpatial:
-        return upscale_factor >= spatial_upscale_threshold ? hook16 : fsr_hook;
+        return upscale_factor > spatial_upscale_threshold && hook16 ? hook16 : fsr_hook;
     case QmlMainWindow::VideoPreset::Custom:
         switch (upscaler) {
         case PlaceboUpscaler::FSR:
             return fsr_hook;
         case PlaceboUpscaler::FSRCNNX8:
-            return upscale_factor >= spatial_upscale_threshold ? hook8 : fsr_hook;
+            return upscale_factor > spatial_upscale_threshold && hook8 ? hook8 : fsr_hook;
         case PlaceboUpscaler::FSRCNNX16:
-            return upscale_factor >= spatial_upscale_threshold ? hook16 : fsr_hook;
+            return upscale_factor > spatial_upscale_threshold && hook16 ? hook16 : fsr_hook;
         default:
             return nullptr;
         }
@@ -2556,6 +2560,10 @@ QmlMainWindow::QmlMainWindow(const StreamSessionConnectInfo &connect_info)
 QmlMainWindow::~QmlMainWindow()
 {
     Q_ASSERT(!placebo_swapchain);
+#ifdef CHIAKI_HAVE_TV_MENU
+    delete tv_menu;
+    tv_menu = nullptr;
+#endif
 
     // A normal exit isn't a crash, whether or not Vulkan showed a frame or the queued clear ran
     if (settings && render_backend == RenderBackend::Vulkan) {
@@ -2681,6 +2689,7 @@ QmlMainWindow::~QmlMainWindow()
     pl_renderer_destroy(&placebo_renderer);
     // User shader hooks hold a reference to the GPU (their descriptors destroy
     // buffers/textures via p->gpu), so they must be released before the GPU is.
+    pl_mpv_user_shader_destroy(&detail_hook);
     pl_mpv_user_shader_destroy(&fsr_hook);
     pl_mpv_user_shader_destroy(&fsrcnnx_hook_8);
     pl_mpv_user_shader_destroy(&fsrcnnx_hook_16);
@@ -2752,6 +2761,33 @@ void QmlMainWindow::setKeepVideo(bool keep)
 {
     keep_video = keep;
     emit keepVideoChanged();
+}
+
+void QmlMainWindow::removeTvRoute(const QString &id)
+{
+#ifdef CHIAKI_HAVE_TV_MENU
+    if (tv_menu) tv_menu->removeRoute(id);
+#else
+    Q_UNUSED(id);
+#endif
+}
+
+bool QmlMainWindow::hasTvMenu() const
+{
+#ifdef CHIAKI_HAVE_TV_MENU
+    return tv_menu && tv_menu->ready();
+#else
+    return false;
+#endif
+}
+
+bool QmlMainWindow::togglePictureMenu()
+{
+#ifdef CHIAKI_HAVE_TV_MENU
+    if (tv_menu && session && (tv_menu->pictureOpen() || !grab_input))
+        return tv_menu->toggle();
+#endif
+    return false;
 }
 
 void QmlMainWindow::grabInput()
@@ -2863,6 +2899,29 @@ void QmlMainWindow::setZoomFactor(float factor)
     emit zoomFactorChanged();
 }
 
+void QmlMainWindow::beginPictureTrial()
+{
+    settings->BeginPictureTrial();
+}
+
+void QmlMainWindow::compareSavedPicture(bool saved)
+{
+    settings->CompareSavedPicture(saved);
+    updatePlacebo();
+}
+
+void QmlMainWindow::endPictureTrial(bool keep)
+{
+    settings->EndPictureTrial(keep);
+    updatePlacebo();
+}
+
+void QmlMainWindow::setPictureDetail(int strength)
+{
+    picture_detail.storeRelaxed(qBound(0, strength, 100));
+    requestOverlayUpdate();
+}
+
 QmlMainWindow::VideoPreset QmlMainWindow::videoPreset() const
 {
     return video_preset;
@@ -2878,6 +2937,10 @@ void QmlMainWindow::setVideoPreset(VideoPreset preset)
 void QmlMainWindow::setSettings(Settings *new_settings)
 {
     settings = new_settings;
+    picture_detail.storeRelaxed(settings->GetPictureDetail());
+    setVideoPreset(static_cast<VideoPreset>(settings->GetPlaceboPreset()));
+    setZoomFactor(settings->GetZoomFactor());
+    updatePlacebo();
     QString profile = settings->GetCurrentProfile();
     qCCritical(chiakiGui) << "Current Profile: " << profile;
     if(profile.isEmpty())
@@ -2926,6 +2989,9 @@ void QmlMainWindow::show()
             showMaximized();
         setWindowAdjustable(true);
     }
+#ifdef CHIAKI_HAVE_TV_MENU
+    tv_menu = new TvMenu(this, quick_item);
+#endif
 }
 
 namespace {
@@ -3019,6 +3085,8 @@ void QmlMainWindow::presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, q
 
     if (!frame.frame)
         return;
+
+    source_video_size = QSize(frame.frame->width, frame.frame->height);
 
     if (bypass_frame_queue) {
         {
@@ -5163,6 +5231,7 @@ renderer_backend_ready:
         const bool preserve_startup_warmup = s && startup_warmup_preserve_next_session_change;
         startup_warmup_preserve_next_session_change = false;
         session = s;
+        source_video_size = QSize(0, 0);
         stream_session_active.storeRelease(s ? 1 : 0);
         startup_video_visible_generation.fetchAndAddRelaxed(1);
         grab_input = 0;
@@ -5326,11 +5395,13 @@ renderer_backend_ready:
     this->renderparams_opts = pl_options_alloc(this->placebo_log);
     pl_options_reset(this->renderparams_opts, &pl_render_high_quality_params);
     this->renderparams_changed = true;
+    this->detail_hook = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/picture-detail.glsl"));
     this->fsr_hook = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSR.glsl"));
     this->fsrcnnx_hook_8 = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSRCNNX_x2_8-0-4-1.glsl"));
     this->fsrcnnx_hook_16 = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSRCNNX_x2_16-0-4-1.glsl"));
 
 
+    picture_detail.storeRelaxed(settings->GetPictureDetail());
     switch (settings->GetPlaceboPreset()) {
     case PlaceboPreset::Fast:
         setVideoPreset(VideoPreset::Fast);
@@ -6675,8 +6746,9 @@ void QmlMainWindow::render()
         pl_renderer_flush_cache(placebo_renderer);
 
     const struct pl_render_params *render_params = &pl_render_default_params;
+    const auto preset = videoPreset();
     const PlaceboUpscaler configured_upscaler = settings->GetPlaceboUpscaler();
-    switch (video_preset) {
+    switch (preset) {
     case VideoPreset::Fast:
         render_params = &pl_render_fast_params;
         break;
@@ -6701,8 +6773,7 @@ void QmlMainWindow::render()
             this->renderparams_opts->params.deinterlace_params = render_params->deinterlace_params;
         break;
     case VideoPreset::Custom:
-        if (renderparams_changed) {
-            renderparams_changed = false;
+        if (renderparams_changed.exchange(false)) {
             QMap<QString, QString> paramsData = settings->GetPlaceboValues();
             QMapIterator<QString, QString> i(paramsData);
             bool invalid_render_params = false;
@@ -7540,10 +7611,20 @@ void QmlMainWindow::render()
                                                fsr_hook, fsrcnnx_hook_8, fsrcnnx_hook_16);
         }
     }
-    const struct pl_hook *active_hooks[] = {fsrcnnx_hook};
-    if (fsrcnnx_hook) {
+    const struct pl_hook *active_hooks[2];
+    int num_hooks = 0;
+    if (fsrcnnx_hook)
+        active_hooks[num_hooks++] = fsrcnnx_hook;
+    const int detail = picture_detail.loadRelaxed();
+    if (detail && detail_hook && detail_hook->num_parameters == 1) {
+        detail_hook->parameters[0].data->f = detail / 100.0f;
+        active_hooks[num_hooks++] = detail_hook;
+    }
+    if (num_hooks) {
         params.hooks = active_hooks;
-        params.num_hooks = 1;
+        params.num_hooks = num_hooks;
+    }
+    if (fsrcnnx_hook) {
         switch (video_preset) {
         case VideoPreset::HighQualitySpatial:
             if (fsrcnnx_hook == fsr_hook)
@@ -7709,6 +7790,10 @@ bool QmlMainWindow::eventFilter(QObject *receiver, QEvent *event)
         return false;
 
     auto *key = static_cast<QKeyEvent *>(event);
+#ifdef CHIAKI_HAVE_TV_MENU
+    if (tv_menu && tv_menu->handleKey(key))
+        return true;
+#endif
     if (key->modifiers() & ~Qt::KeypadModifier)
         return false;
 

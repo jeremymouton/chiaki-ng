@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
-import QtQuick.Controls.Material
 
 import org.streetpea.chiaking
 
@@ -14,6 +13,29 @@ DialogView {
     property bool submitting: false
     property bool closing: false
     property var psnurl: ""
+    readonly property var tvForm: login ? ({
+        id:"accountLogin",title:qsTr("Find your PSN account ID"),
+        text:nativeErrorGrid.visible ? nativeErrorLabel.text : qsTr("Sign in using your browser, then paste the final redirect URL."),
+        fields:[{id:"url",label:qsTr("Redirect URL"),type:"secret",required:true}],
+        actions:[{id:"submit",label:qsTr("Get account ID"),validate:true},{id:"browser",label:qsTr("Open browser")},{id:"back",label:qsTr("Back")}]
+    }) : ({
+        id:"accountLookup",title:qsTr("Look up account ID"),text:formLabel.text,
+        fields:[{id:"name",label:qsTr("PSN username"),required:true}],
+        actions:[{id:"submit",label:qsTr("Look up"),validate:true},{id:"back",label:qsTr("Back")}]
+    })
+    function tvSubmit(action, fields) {
+        if (action === "back") { close(); return; }
+        if (action === "browser" && login) { extBrowserButton.clicked(); return; }
+        if (action !== "submit") return;
+        if (login) {
+            url.text = String(fields.url || "").trim();
+            if (buttonEnabled && Chiaki.checkPsnRedirectURL(url.text)) accepted();
+            else if (url.text) root.showInfoDialog(qsTr("Check the redirect URL"), qsTr("Paste the full final URL from the browser after signing in."));
+        } else {
+            usernameField.text = String(fields.name || "").trim();
+            if (submitButton.enabled) submitButton.clicked();
+        }
+    }
     title: qsTr("PSN Login")
     buttonVisible: false
     buttonText: qsTr("Get Account ID")
@@ -103,7 +125,6 @@ DialogView {
                             source: "qrc:/icons/l1.svg"
                         }
                         onClicked: reloadTimer.start()
-                        Material.roundedScale: Material.SmallScale
                         focusPolicy: Qt.NoFocus
                     }
                     ProgressBar {
@@ -113,7 +134,6 @@ DialogView {
                         from: 0
                         to: 100
                         value: webView.web.loadProgress
-                        Material.roundedScale: Material.SmallScale
                         focusPolicy: Qt.NoFocus
                     }
                     Button {

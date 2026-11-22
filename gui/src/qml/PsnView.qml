@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Controls.Material
 
 import org.streetpea.chiaking
 
@@ -15,6 +14,11 @@ Rectangle {
 
     StackView.onActivated: infoLabel.visible = false
 
+    readonly property var tvForm: ({
+        id:"connectingPsn", title:qsTr("Connecting over PSN"), text:infoLabel.text,
+        actions:allowClose ? [{id:"back",label:qsTr("Cancel connection")}] : []
+    })
+    function tvSubmit(action, fields) { if (action === "back") stop(); }
     function stop() {
         if (!allowClose)
             return;
@@ -159,7 +163,6 @@ Rectangle {
         }
         onAccepted: Chiaki.enterPin(pinField.text)
         onRejected: Chiaki.stopSession(false)
-        Material.roundedScale: Material.MediumScale
 
         TextField {
             id: pinField

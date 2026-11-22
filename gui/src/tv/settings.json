@@ -1,0 +1,2274 @@
+{
+  "videoPreset": {
+    "label": "Render preset",
+    "group": "Picture",
+    "options": [
+      {
+        "value": 0,
+        "label": "Fast"
+      },
+      {
+        "value": 1,
+        "label": "Balanced"
+      },
+      {
+        "value": 2,
+        "label": "High quality"
+      },
+      {
+        "value": 3,
+        "label": "Spatial"
+      },
+      {
+        "value": 4,
+        "label": "Advanced spatial"
+      },
+      {
+        "value": 5,
+        "label": "Custom"
+      }
+    ]
+  },
+  "vSyncEnabled": {
+    "label": "Vertical sync",
+    "group": "Picture",
+    "toggle": true
+  },
+  "hideCursor": {
+    "label": "Hide pointer during play",
+    "group": "Picture",
+    "toggle": true
+  },
+  "fullscreenDoubleClick": {
+    "label": "Double-click for fullscreen",
+    "group": "Picture",
+    "toggle": true
+  },
+  "useZeroCopy": {
+    "label": "Zero-copy decoding",
+    "group": "Picture",
+    "toggle": true
+  },
+  "vulkanDeferredSwap": {
+    "label": "Deferred Vulkan presentation",
+    "group": "Picture",
+    "toggle": true
+  },
+  "rendererBackend": {
+    "label": "Graphics backend",
+    "group": "Picture",
+    "options": [
+      {
+        "value": 0,
+        "label": "Vulkan"
+      },
+      {
+        "value": 1,
+        "label": "OpenGL"
+      }
+    ]
+  },
+  "windowType": {
+    "label": "Stream window",
+    "group": "Picture",
+    "options": [
+      {
+        "value": 0,
+        "label": "Match source"
+      },
+      {
+        "value": 1,
+        "label": "Custom size"
+      },
+      {
+        "value": 2,
+        "label": "Resizable"
+      },
+      {
+        "value": 3,
+        "label": "Fullscreen"
+      },
+      {
+        "value": 4,
+        "label": "Zoom"
+      },
+      {
+        "value": 5,
+        "label": "Stretch"
+      }
+    ]
+  },
+  "customResolutionWidth": {
+    "label": "Window width",
+    "group": "Picture",
+    "min": 1,
+    "max": 16384,
+    "step": 1
+  },
+  "customResolutionHeight": {
+    "label": "Window height",
+    "group": "Picture",
+    "min": 1,
+    "max": 16384,
+    "step": 1
+  },
+  "resolutionLocalPS5": {
+    "label": "Source resolution",
+    "group": "Stream",
+    "options": [
+      {
+        "value": 1,
+        "label": "360p"
+      },
+      {
+        "value": 2,
+        "label": "540p"
+      },
+      {
+        "value": 3,
+        "label": "720p"
+      },
+      {
+        "value": 4,
+        "label": "1080p"
+      }
+    ]
+  },
+  "fpsLocalPS5": {
+    "label": "Frame rate",
+    "group": "Stream",
+    "options": [
+      {
+        "value": 30,
+        "label": "30 fps"
+      },
+      {
+        "value": 60,
+        "label": "60 fps"
+      }
+    ]
+  },
+  "bitrateLocalPS5": {
+    "label": "Bitrate (kbps, 0 for automatic)",
+    "group": "Stream",
+    "min": 0,
+    "max": 99999,
+    "step": 1
+  },
+  "codecLocalPS5": {
+    "label": "Video codec",
+    "group": "Stream",
+    "options": [
+      {
+        "value": 0,
+        "label": "H.264"
+      },
+      {
+        "value": 1,
+        "label": "H.265"
+      },
+      {
+        "value": 2,
+        "label": "H.265 HDR"
+      }
+    ]
+  },
+  "resolutionRemotePS5": {
+    "label": "Source resolution",
+    "group": "Stream",
+    "options": [
+      {
+        "value": 1,
+        "label": "360p"
+      },
+      {
+        "value": 2,
+        "label": "540p"
+      },
+      {
+        "value": 3,
+        "label": "720p"
+      },
+      {
+        "value": 4,
+        "label": "1080p"
+      }
+    ]
+  },
+  "fpsRemotePS5": {
+    "label": "Frame rate",
+    "group": "Stream",
+    "options": [
+      {
+        "value": 30,
+        "label": "30 fps"
+      },
+      {
+        "value": 60,
+        "label": "60 fps"
+      }
+    ]
+  },
+  "bitrateRemotePS5": {
+    "label": "Bitrate (kbps, 0 for automatic)",
+    "group": "Stream",
+    "min": 0,
+    "max": 99999,
+    "step": 1
+  },
+  "codecRemotePS5": {
+    "label": "Video codec",
+    "group": "Stream",
+    "options": [
+      {
+        "value": 0,
+        "label": "H.264"
+      },
+      {
+        "value": 1,
+        "label": "H.265"
+      },
+      {
+        "value": 2,
+        "label": "H.265 HDR"
+      }
+    ]
+  },
+  "resolutionLocalPS4": {
+    "label": "Source resolution",
+    "group": "Stream",
+    "options": [
+      {
+        "value": 1,
+        "label": "360p"
+      },
+      {
+        "value": 2,
+        "label": "540p"
+      },
+      {
+        "value": 3,
+        "label": "720p"
+      },
+      {
+        "value": 4,
+        "label": "1080p"
+      }
+    ]
+  },
+  "fpsLocalPS4": {
+    "label": "Frame rate",
+    "group": "Stream",
+    "options": [
+      {
+        "value": 30,
+        "label": "30 fps"
+      },
+      {
+        "value": 60,
+        "label": "60 fps"
+      }
+    ]
+  },
+  "bitrateLocalPS4": {
+    "label": "Bitrate (kbps, 0 for automatic)",
+    "group": "Stream",
+    "min": 0,
+    "max": 99999,
+    "step": 1
+  },
+  "resolutionRemotePS4": {
+    "label": "Source resolution",
+    "group": "Stream",
+    "options": [
+      {
+        "value": 1,
+        "label": "360p"
+      },
+      {
+        "value": 2,
+        "label": "540p"
+      },
+      {
+        "value": 3,
+        "label": "720p"
+      },
+      {
+        "value": 4,
+        "label": "1080p"
+      }
+    ]
+  },
+  "fpsRemotePS4": {
+    "label": "Frame rate",
+    "group": "Stream",
+    "options": [
+      {
+        "value": 30,
+        "label": "30 fps"
+      },
+      {
+        "value": 60,
+        "label": "60 fps"
+      }
+    ]
+  },
+  "bitrateRemotePS4": {
+    "label": "Bitrate (kbps, 0 for automatic)",
+    "group": "Stream",
+    "min": 0,
+    "max": 99999,
+    "step": 1
+  },
+  "disconnectAction": {
+    "label": "On disconnect",
+    "group": "General",
+    "options": [
+      {
+        "value": 0,
+        "label": "Leave console on"
+      },
+      {
+        "value": 1,
+        "label": "Put console to sleep"
+      },
+      {
+        "value": 2,
+        "label": "Ask each time"
+      }
+    ]
+  },
+  "suspendAction": {
+    "label": "When the computer sleeps",
+    "group": "General",
+    "options": [
+      {
+        "value": 0,
+        "label": "Leave console on"
+      },
+      {
+        "value": 1,
+        "label": "Put console to sleep"
+      }
+    ]
+  },
+  "audioVideoDisabled": {
+    "label": "Stream tracks",
+    "group": "Stream",
+    "options": [
+      {
+        "value": 0,
+        "label": "Audio and video"
+      },
+      {
+        "value": 1,
+        "label": "Video only"
+      },
+      {
+        "value": 2,
+        "label": "Audio only"
+      },
+      {
+        "value": 3,
+        "label": "Both disabled"
+      }
+    ]
+  },
+  "rumbleHapticsIntensity": {
+    "label": "Rumble strength",
+    "group": "Input",
+    "options": [
+      {
+        "value": 0,
+        "label": "Off"
+      },
+      {
+        "value": 1,
+        "label": "Very weak"
+      },
+      {
+        "value": 2,
+        "label": "Weak"
+      },
+      {
+        "value": 3,
+        "label": "Normal"
+      },
+      {
+        "value": 4,
+        "label": "Strong"
+      },
+      {
+        "value": 5,
+        "label": "Very strong"
+      }
+    ]
+  },
+  "startMicUnmuted": {
+    "label": "Start with microphone on",
+    "group": "Sound",
+    "toggle": true
+  },
+  "speechProcessing": {
+    "label": "Microphone speech processing",
+    "group": "Sound",
+    "toggle": true
+  },
+  "streamerMode": {
+    "label": "Hide console addresses",
+    "group": "General",
+    "toggle": true
+  },
+  "logVerbose": {
+    "label": "Verbose logging",
+    "group": "General",
+    "toggle": true
+  },
+  "logSanitize": {
+    "label": "Remove personal data from logs",
+    "group": "General",
+    "toggle": true
+  },
+  "streamMenuEnabled": {
+    "label": "Controller menu shortcut",
+    "group": "Input",
+    "toggle": true
+  },
+  "keyboardEnabled": {
+    "label": "Keyboard input",
+    "group": "Input",
+    "toggle": true
+  },
+  "mouseTouchEnabled": {
+    "label": "Mouse as touchpad",
+    "group": "Input",
+    "toggle": true
+  },
+  "dpadTouchEnabled": {
+    "label": "D-pad touch control",
+    "group": "Input",
+    "toggle": true
+  },
+  "allowJoystickBackgroundEvents": {
+    "label": "Controller input in background",
+    "group": "Input",
+    "toggle": true
+  },
+  "buttonsByPosition": {
+    "label": "Map buttons by position",
+    "group": "Input",
+    "toggle": true
+  },
+  "showStreamStats": {
+    "label": "Show stream statistics",
+    "group": "Stream",
+    "toggle": true
+  },
+  "iDROnFECFailureEnabled": {
+    "label": "Request a new frame after packet loss",
+    "group": "Stream",
+    "toggle": true
+  },
+  "steamDeckHaptics": {
+    "label": "Steam Deck Haptics",
+    "group": "Input",
+    "toggle": true
+  },
+  "verticalDeck": {
+    "label": "Steam Deck Vertical",
+    "group": "Input",
+    "toggle": true
+  },
+  "streamMenuShortcut1": {
+    "label": "Stream Menu Combo",
+    "group": "Input",
+    "options": [
+      {
+        "value": 0,
+        "label": "Not Used"
+      },
+      {
+        "value": 1,
+        "label": "Cross"
+      },
+      {
+        "value": 2,
+        "label": "Moon"
+      },
+      {
+        "value": 3,
+        "label": "Box"
+      },
+      {
+        "value": 4,
+        "label": "Pyramid"
+      },
+      {
+        "value": 5,
+        "label": "Dpad Left"
+      },
+      {
+        "value": 6,
+        "label": "Dpad Right"
+      },
+      {
+        "value": 7,
+        "label": "Dpad Up"
+      },
+      {
+        "value": 8,
+        "label": "Dpad Down"
+      },
+      {
+        "value": 9,
+        "label": "L1"
+      },
+      {
+        "value": 10,
+        "label": "R1"
+      },
+      {
+        "value": 11,
+        "label": "L3"
+      },
+      {
+        "value": 12,
+        "label": "R3"
+      },
+      {
+        "value": 13,
+        "label": "Options"
+      },
+      {
+        "value": 14,
+        "label": "Share"
+      },
+      {
+        "value": 15,
+        "label": "Touchpad"
+      },
+      {
+        "value": 16,
+        "label": "PS"
+      }
+    ]
+  },
+  "streamMenuShortcut2": {
+    "label": "streamMenuShortcut2",
+    "group": "Input",
+    "options": [
+      {
+        "value": 0,
+        "label": "Not Used"
+      },
+      {
+        "value": 1,
+        "label": "Cross"
+      },
+      {
+        "value": 2,
+        "label": "Moon"
+      },
+      {
+        "value": 3,
+        "label": "Box"
+      },
+      {
+        "value": 4,
+        "label": "Pyramid"
+      },
+      {
+        "value": 5,
+        "label": "Dpad Left"
+      },
+      {
+        "value": 6,
+        "label": "Dpad Right"
+      },
+      {
+        "value": 7,
+        "label": "Dpad Up"
+      },
+      {
+        "value": 8,
+        "label": "Dpad Down"
+      },
+      {
+        "value": 9,
+        "label": "L1"
+      },
+      {
+        "value": 10,
+        "label": "R1"
+      },
+      {
+        "value": 11,
+        "label": "L3"
+      },
+      {
+        "value": 12,
+        "label": "R3"
+      },
+      {
+        "value": 13,
+        "label": "Options"
+      },
+      {
+        "value": 14,
+        "label": "Share"
+      },
+      {
+        "value": 15,
+        "label": "Touchpad"
+      },
+      {
+        "value": 16,
+        "label": "PS"
+      }
+    ]
+  },
+  "streamMenuShortcut3": {
+    "label": "streamMenuShortcut3",
+    "group": "Input",
+    "options": [
+      {
+        "value": 0,
+        "label": "Not Used"
+      },
+      {
+        "value": 1,
+        "label": "Cross"
+      },
+      {
+        "value": 2,
+        "label": "Moon"
+      },
+      {
+        "value": 3,
+        "label": "Box"
+      },
+      {
+        "value": 4,
+        "label": "Pyramid"
+      },
+      {
+        "value": 5,
+        "label": "Dpad Left"
+      },
+      {
+        "value": 6,
+        "label": "Dpad Right"
+      },
+      {
+        "value": 7,
+        "label": "Dpad Up"
+      },
+      {
+        "value": 8,
+        "label": "Dpad Down"
+      },
+      {
+        "value": 9,
+        "label": "L1"
+      },
+      {
+        "value": 10,
+        "label": "R1"
+      },
+      {
+        "value": 11,
+        "label": "L3"
+      },
+      {
+        "value": 12,
+        "label": "R3"
+      },
+      {
+        "value": 13,
+        "label": "Options"
+      },
+      {
+        "value": 14,
+        "label": "Share"
+      },
+      {
+        "value": 15,
+        "label": "Touchpad"
+      },
+      {
+        "value": 16,
+        "label": "PS"
+      }
+    ]
+  },
+  "streamMenuShortcut4": {
+    "label": "streamMenuShortcut4",
+    "group": "Input",
+    "options": [
+      {
+        "value": 0,
+        "label": "Not Used"
+      },
+      {
+        "value": 1,
+        "label": "Cross"
+      },
+      {
+        "value": 2,
+        "label": "Moon"
+      },
+      {
+        "value": 3,
+        "label": "Box"
+      },
+      {
+        "value": 4,
+        "label": "Pyramid"
+      },
+      {
+        "value": 5,
+        "label": "Dpad Left"
+      },
+      {
+        "value": 6,
+        "label": "Dpad Right"
+      },
+      {
+        "value": 7,
+        "label": "Dpad Up"
+      },
+      {
+        "value": 8,
+        "label": "Dpad Down"
+      },
+      {
+        "value": 9,
+        "label": "L1"
+      },
+      {
+        "value": 10,
+        "label": "R1"
+      },
+      {
+        "value": 11,
+        "label": "L3"
+      },
+      {
+        "value": 12,
+        "label": "R3"
+      },
+      {
+        "value": 13,
+        "label": "Options"
+      },
+      {
+        "value": 14,
+        "label": "Share"
+      },
+      {
+        "value": 15,
+        "label": "Touchpad"
+      },
+      {
+        "value": 16,
+        "label": "PS"
+      }
+    ]
+  },
+  "placeboFrameMixer": {
+    "label": "Frame Mixer",
+    "group": "Advanced picture",
+    "options": [
+      {
+        "value": 0,
+        "label": "None"
+      },
+      {
+        "value": 1,
+        "label": "Oversample"
+      },
+      {
+        "value": 2,
+        "label": "Hermite"
+      },
+      {
+        "value": 3,
+        "label": "Linear"
+      },
+      {
+        "value": 4,
+        "label": "Cubic"
+      }
+    ]
+  },
+  "audioVolume": {
+    "label": "Audio Volume",
+    "group": "Sound",
+    "min": 0.0,
+    "max": 128.0,
+    "step": 1.0
+  },
+  "noiseSuppressLevel": {
+    "label": "Noise To Suppress",
+    "group": "Sound",
+    "min": 0.0,
+    "max": 60.0,
+    "step": 1.0
+  },
+  "echoSuppressLevel": {
+    "label": "Echo To Suppress",
+    "group": "Sound",
+    "min": 0.0,
+    "max": 60.0,
+    "step": 1.0
+  },
+  "wifiDroppedNotif": {
+    "label": "Weak Wifi Notification",
+    "group": "Stream",
+    "min": 0.0,
+    "max": 100.0,
+    "step": 1.0
+  },
+  "packetLossReportedMax": {
+    "label": "Packet Loss Reported Max",
+    "group": "Stream",
+    "min": 0.0,
+    "max": 100.0,
+    "step": 1.0
+  },
+  "dpadTouchIncrement": {
+    "label": "Dpad Touch Increment",
+    "group": "Input",
+    "min": 1.0,
+    "max": 1079.0,
+    "step": 1.0
+  },
+  "dpadTouchShortcut1": {
+    "label": "Dpad Regular/Touch Combo",
+    "group": "Input",
+    "options": [
+      {
+        "value": 0,
+        "label": "Not Used"
+      },
+      {
+        "value": 1,
+        "label": "Cross"
+      },
+      {
+        "value": 2,
+        "label": "Moon"
+      },
+      {
+        "value": 3,
+        "label": "Box"
+      },
+      {
+        "value": 4,
+        "label": "Pyramid"
+      },
+      {
+        "value": 5,
+        "label": "Dpad Left"
+      },
+      {
+        "value": 6,
+        "label": "Dpad Right"
+      },
+      {
+        "value": 7,
+        "label": "Dpad Up"
+      },
+      {
+        "value": 8,
+        "label": "Dpad Down"
+      },
+      {
+        "value": 9,
+        "label": "L1"
+      },
+      {
+        "value": 10,
+        "label": "R1"
+      },
+      {
+        "value": 11,
+        "label": "L3"
+      },
+      {
+        "value": 12,
+        "label": "R3"
+      },
+      {
+        "value": 13,
+        "label": "Options"
+      },
+      {
+        "value": 14,
+        "label": "Share"
+      },
+      {
+        "value": 15,
+        "label": "Touchpad"
+      },
+      {
+        "value": 16,
+        "label": "PS"
+      }
+    ]
+  },
+  "dpadTouchShortcut2": {
+    "label": "dpadTouchShortcut2",
+    "group": "Input",
+    "options": [
+      {
+        "value": 0,
+        "label": "Not Used"
+      },
+      {
+        "value": 1,
+        "label": "Cross"
+      },
+      {
+        "value": 2,
+        "label": "Moon"
+      },
+      {
+        "value": 3,
+        "label": "Box"
+      },
+      {
+        "value": 4,
+        "label": "Pyramid"
+      },
+      {
+        "value": 5,
+        "label": "Dpad Left"
+      },
+      {
+        "value": 6,
+        "label": "Dpad Right"
+      },
+      {
+        "value": 7,
+        "label": "Dpad Up"
+      },
+      {
+        "value": 8,
+        "label": "Dpad Down"
+      },
+      {
+        "value": 9,
+        "label": "L1"
+      },
+      {
+        "value": 10,
+        "label": "R1"
+      },
+      {
+        "value": 11,
+        "label": "L3"
+      },
+      {
+        "value": 12,
+        "label": "R3"
+      },
+      {
+        "value": 13,
+        "label": "Options"
+      },
+      {
+        "value": 14,
+        "label": "Share"
+      },
+      {
+        "value": 15,
+        "label": "Touchpad"
+      },
+      {
+        "value": 16,
+        "label": "PS"
+      }
+    ]
+  },
+  "dpadTouchShortcut3": {
+    "label": "dpadTouchShortcut3",
+    "group": "Input",
+    "options": [
+      {
+        "value": 0,
+        "label": "Not Used"
+      },
+      {
+        "value": 1,
+        "label": "Cross"
+      },
+      {
+        "value": 2,
+        "label": "Moon"
+      },
+      {
+        "value": 3,
+        "label": "Box"
+      },
+      {
+        "value": 4,
+        "label": "Pyramid"
+      },
+      {
+        "value": 5,
+        "label": "Dpad Left"
+      },
+      {
+        "value": 6,
+        "label": "Dpad Right"
+      },
+      {
+        "value": 7,
+        "label": "Dpad Up"
+      },
+      {
+        "value": 8,
+        "label": "Dpad Down"
+      },
+      {
+        "value": 9,
+        "label": "L1"
+      },
+      {
+        "value": 10,
+        "label": "R1"
+      },
+      {
+        "value": 11,
+        "label": "L3"
+      },
+      {
+        "value": 12,
+        "label": "R3"
+      },
+      {
+        "value": 13,
+        "label": "Options"
+      },
+      {
+        "value": 14,
+        "label": "Share"
+      },
+      {
+        "value": 15,
+        "label": "Touchpad"
+      },
+      {
+        "value": 16,
+        "label": "PS"
+      }
+    ]
+  },
+  "dpadTouchShortcut4": {
+    "label": "dpadTouchShortcut4",
+    "group": "Input",
+    "options": [
+      {
+        "value": 0,
+        "label": "Not Used"
+      },
+      {
+        "value": 1,
+        "label": "Cross"
+      },
+      {
+        "value": 2,
+        "label": "Moon"
+      },
+      {
+        "value": 3,
+        "label": "Box"
+      },
+      {
+        "value": 4,
+        "label": "Pyramid"
+      },
+      {
+        "value": 5,
+        "label": "Dpad Left"
+      },
+      {
+        "value": 6,
+        "label": "Dpad Right"
+      },
+      {
+        "value": 7,
+        "label": "Dpad Up"
+      },
+      {
+        "value": 8,
+        "label": "Dpad Down"
+      },
+      {
+        "value": 9,
+        "label": "L1"
+      },
+      {
+        "value": 10,
+        "label": "R1"
+      },
+      {
+        "value": 11,
+        "label": "L3"
+      },
+      {
+        "value": 12,
+        "label": "R3"
+      },
+      {
+        "value": 13,
+        "label": "Options"
+      },
+      {
+        "value": 14,
+        "label": "Share"
+      },
+      {
+        "value": 15,
+        "label": "Touchpad"
+      },
+      {
+        "value": 16,
+        "label": "PS"
+      }
+    ]
+  },
+  "portGuessingEnabled": {
+    "label": "Hole Punching Port Guessing",
+    "group": "Stream",
+    "toggle": true
+  },
+  "portGuessCount": {
+    "label": "Port Guess Count",
+    "group": "Stream",
+    "min": 0.0,
+    "max": 75.0,
+    "step": 1.0
+  },
+  "portGuessSocketCount": {
+    "label": "Port Guess Socket Count",
+    "group": "Stream",
+    "min": 0.0,
+    "max": 500.0,
+    "step": 1.0
+  },
+  "placeboUpscaler": {
+    "label": "Upscaler",
+    "group": "Advanced picture",
+    "options": [
+      {
+        "value": 0,
+        "label": "Custom"
+      },
+      {
+        "value": 1,
+        "label": "Nearest"
+      },
+      {
+        "value": 2,
+        "label": "Bilinear"
+      },
+      {
+        "value": 3,
+        "label": "Oversample"
+      },
+      {
+        "value": 4,
+        "label": "Bicubic"
+      },
+      {
+        "value": 5,
+        "label": "Gaussian"
+      },
+      {
+        "value": 6,
+        "label": "Catmull Rom"
+      },
+      {
+        "value": 7,
+        "label": "Lanczos"
+      },
+      {
+        "value": 8,
+        "label": "EwaLanczos"
+      },
+      {
+        "value": 9,
+        "label": "EwaLanczosSharp"
+      },
+      {
+        "value": 10,
+        "label": "EwaLanczosSharpest"
+      },
+      {
+        "value": 11,
+        "label": "FSR"
+      },
+      {
+        "value": 12,
+        "label": "FSRCNNX x2 8-0-4-1"
+      },
+      {
+        "value": 13,
+        "label": "FSRCNNX x2 16-0-4-1"
+      }
+    ]
+  },
+  "placeboPlaneUpscaler": {
+    "label": "Plane Upscaler",
+    "group": "Advanced picture",
+    "options": [
+      {
+        "value": 0,
+        "label": "Chosen Upscaler"
+      },
+      {
+        "value": 1,
+        "label": "Nearest"
+      },
+      {
+        "value": 2,
+        "label": "Bilinear"
+      },
+      {
+        "value": 3,
+        "label": "Oversample"
+      },
+      {
+        "value": 4,
+        "label": "Bicubic"
+      },
+      {
+        "value": 5,
+        "label": "Gaussian"
+      },
+      {
+        "value": 6,
+        "label": "Catmull Rom"
+      },
+      {
+        "value": 7,
+        "label": "Lanczos"
+      },
+      {
+        "value": 8,
+        "label": "EwaLanczos"
+      },
+      {
+        "value": 9,
+        "label": "EwaLanczosSharp"
+      },
+      {
+        "value": 10,
+        "label": "EwaLanczosSharpest"
+      }
+    ]
+  },
+  "placeboDownscaler": {
+    "label": "Downscaler",
+    "group": "Advanced picture",
+    "options": [
+      {
+        "value": 0,
+        "label": "Custom"
+      },
+      {
+        "value": 1,
+        "label": "Box"
+      },
+      {
+        "value": 2,
+        "label": "Hermite"
+      },
+      {
+        "value": 3,
+        "label": "Bilinear"
+      },
+      {
+        "value": 4,
+        "label": "Bicubic"
+      },
+      {
+        "value": 5,
+        "label": "Gaussian"
+      },
+      {
+        "value": 6,
+        "label": "Catmull Rom"
+      },
+      {
+        "value": 7,
+        "label": "Mitchell"
+      },
+      {
+        "value": 8,
+        "label": "Lanczos"
+      }
+    ]
+  },
+  "placeboPlaneDownscaler": {
+    "label": "Plane Downscaler",
+    "group": "Advanced picture",
+    "options": [
+      {
+        "value": 0,
+        "label": "Chosen Downscaler"
+      },
+      {
+        "value": 1,
+        "label": "Box"
+      },
+      {
+        "value": 2,
+        "label": "Hermite"
+      },
+      {
+        "value": 3,
+        "label": "Bilinear"
+      },
+      {
+        "value": 4,
+        "label": "Bicubic"
+      },
+      {
+        "value": 5,
+        "label": "Gaussian"
+      },
+      {
+        "value": 6,
+        "label": "Catmull Rom"
+      },
+      {
+        "value": 7,
+        "label": "Mitchell"
+      },
+      {
+        "value": 8,
+        "label": "Lanczos"
+      }
+    ]
+  },
+  "placeboAntiringingStrength": {
+    "label": "Anti-ringing Strength",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.01
+  },
+  "placeboDeinterlaceEnabled": {
+    "label": "Enable Deinterlace",
+    "group": "Advanced picture",
+    "toggle": true
+  },
+  "placeboDeinterlacePreset": {
+    "label": "Preset",
+    "group": "Advanced picture",
+    "options": [
+      {
+        "value": 0,
+        "label": "Default"
+      }
+    ],
+    "requires": {
+      "placeboDeinterlaceEnabled": true
+    }
+  },
+  "placeboDeinterlaceAlgorithm": {
+    "label": "Algorithm",
+    "group": "Advanced picture",
+    "options": [
+      {
+        "value": 0,
+        "label": "Weave"
+      },
+      {
+        "value": 1,
+        "label": "Bob"
+      },
+      {
+        "value": 2,
+        "label": "Yadif"
+      },
+      {
+        "value": 3,
+        "label": "Bwdif"
+      }
+    ],
+    "requires": {
+      "placeboDeinterlaceEnabled": true
+    }
+  },
+  "placeboDeinterlaceSkipSpatial": {
+    "label": "Skip spatial check",
+    "group": "Advanced picture",
+    "toggle": true,
+    "requires": {
+      "placeboDeinterlaceEnabled": true
+    }
+  },
+  "placeboDebandEnabled": {
+    "label": "Deband Enabled",
+    "group": "Advanced picture",
+    "toggle": true
+  },
+  "placeboDebandPreset": {
+    "label": "Deband Preset",
+    "group": "Advanced picture",
+    "options": [
+      {
+        "value": 0,
+        "label": "Custom"
+      },
+      {
+        "value": 1,
+        "label": "Default"
+      }
+    ],
+    "requires": {
+      "placeboDebandEnabled": true
+    }
+  },
+  "placeboDebandIterations": {
+    "label": "Deband Iterations",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 16.0,
+    "step": 1.0,
+    "requires": {
+      "placeboDebandEnabled": true,
+      "placeboDebandPreset": 0
+    }
+  },
+  "placeboDebandThreshold": {
+    "label": "Deband Threshold",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 1000.0,
+    "step": 0.1,
+    "requires": {
+      "placeboDebandEnabled": true,
+      "placeboDebandPreset": 0
+    }
+  },
+  "placeboDebandRadius": {
+    "label": "Deband Radius",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 1000.0,
+    "step": 0.1,
+    "requires": {
+      "placeboDebandEnabled": true,
+      "placeboDebandPreset": 0
+    }
+  },
+  "placeboDebandGrain": {
+    "label": "Deband Grain",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 1000.0,
+    "step": 0.1,
+    "requires": {
+      "placeboDebandEnabled": true,
+      "placeboDebandPreset": 0
+    }
+  },
+  "placeboSigmoidEnabled": {
+    "label": "Sigmoidization Enabled",
+    "group": "Advanced picture",
+    "toggle": true
+  },
+  "placeboSigmoidPreset": {
+    "label": "Sigmoid Preset",
+    "group": "Advanced picture",
+    "options": [
+      {
+        "value": 0,
+        "label": "Custom"
+      },
+      {
+        "value": 1,
+        "label": "Default"
+      }
+    ],
+    "requires": {
+      "placeboSigmoidEnabled": true
+    }
+  },
+  "placeboSigmoidCenter": {
+    "label": "Sigmoid Center",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.01,
+    "requires": {
+      "placeboSigmoidEnabled": true,
+      "placeboSigmoidPreset": 0
+    }
+  },
+  "placeboSigmoidSlope": {
+    "label": "Sigmoid Slope",
+    "group": "Advanced picture",
+    "min": 1.0,
+    "max": 20.0,
+    "step": 0.1,
+    "requires": {
+      "placeboSigmoidEnabled": true,
+      "placeboSigmoidPreset": 0
+    }
+  },
+  "placeboColorAdjustmentEnabled": {
+    "label": "Color Adjustment Enabled",
+    "group": "Advanced picture",
+    "toggle": true
+  },
+  "placeboColorAdjustmentPreset": {
+    "label": "Color Adjustment Preset",
+    "group": "Advanced picture",
+    "options": [
+      {
+        "value": 0,
+        "label": "Custom"
+      },
+      {
+        "value": 1,
+        "label": "Neutral"
+      }
+    ],
+    "requires": {
+      "placeboColorAdjustmentEnabled": true
+    }
+  },
+  "placeboColorAdjustmentBrightness": {
+    "label": "Brightness",
+    "group": "Advanced picture",
+    "min": -1.0,
+    "max": 1.0,
+    "step": 0.01,
+    "requires": {
+      "placeboColorAdjustmentEnabled": true,
+      "placeboColorAdjustmentPreset": 0
+    }
+  },
+  "placeboColorAdjustmentContrast": {
+    "label": "Contrast",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 100.0,
+    "step": 0.1,
+    "requires": {
+      "placeboColorAdjustmentEnabled": true,
+      "placeboColorAdjustmentPreset": 0
+    }
+  },
+  "placeboColorAdjustmentSaturation": {
+    "label": "Saturation",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 100.0,
+    "step": 0.1,
+    "requires": {
+      "placeboColorAdjustmentEnabled": true,
+      "placeboColorAdjustmentPreset": 0
+    }
+  },
+  "placeboColorAdjustmentHue": {
+    "label": "Hue",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 6.28,
+    "step": 0.01,
+    "requires": {
+      "placeboColorAdjustmentEnabled": true,
+      "placeboColorAdjustmentPreset": 0
+    }
+  },
+  "placeboColorAdjustmentGamma": {
+    "label": "Gamma",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 100.0,
+    "step": 0.1,
+    "requires": {
+      "placeboColorAdjustmentEnabled": true,
+      "placeboColorAdjustmentPreset": 0
+    }
+  },
+  "placeboColorAdjustmentTemperature": {
+    "label": "Temperature",
+    "group": "Advanced picture",
+    "min": -1.143,
+    "max": 5.286,
+    "step": 0.001,
+    "requires": {
+      "placeboColorAdjustmentEnabled": true,
+      "placeboColorAdjustmentPreset": 0
+    }
+  },
+  "placeboPeakDetectionEnabled": {
+    "label": "HDR Peak Detection Enabled",
+    "group": "Advanced picture",
+    "toggle": true
+  },
+  "placeboPeakDetectionPreset": {
+    "label": "Peak Detection Preset",
+    "group": "Advanced picture",
+    "options": [
+      {
+        "value": 0,
+        "label": "Custom"
+      },
+      {
+        "value": 1,
+        "label": "Default"
+      },
+      {
+        "value": 2,
+        "label": "High Quality"
+      }
+    ],
+    "requires": {
+      "placeboPeakDetectionEnabled": true
+    }
+  },
+  "placeboPeakDetectionPeakSmoothingPeriod": {
+    "label": "Peak Smoothing Period",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 1000.0,
+    "step": 0.1,
+    "requires": {
+      "placeboPeakDetectionEnabled": true,
+      "placeboPeakDetectionPreset": 0
+    }
+  },
+  "placeboPeakDetectionSceneThresholdLow": {
+    "label": "Scene Threshold Low",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 100.0,
+    "step": 0.1,
+    "requires": {
+      "placeboPeakDetectionEnabled": true,
+      "placeboPeakDetectionPreset": 0
+    }
+  },
+  "placeboPeakDetectionSceneThresholdHigh": {
+    "label": "Scene Threshold High",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 100.0,
+    "step": 0.1,
+    "requires": {
+      "placeboPeakDetectionEnabled": true,
+      "placeboPeakDetectionPreset": 0
+    }
+  },
+  "placeboPeakDetectionPeakPercentile": {
+    "label": "Peak Percentile",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 100.0,
+    "step": 0.001,
+    "requires": {
+      "placeboPeakDetectionEnabled": true,
+      "placeboPeakDetectionPreset": 0
+    }
+  },
+  "placeboPeakDetectionBlackCutoff": {
+    "label": "Black Cutoff",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 100.0,
+    "step": 0.1,
+    "requires": {
+      "placeboPeakDetectionEnabled": true,
+      "placeboPeakDetectionPreset": 0
+    }
+  },
+  "placeboPeakDetectionAllowDelayedPeak": {
+    "label": "Allow Delayed Peak",
+    "group": "Advanced picture",
+    "toggle": true,
+    "requires": {
+      "placeboPeakDetectionEnabled": true,
+      "placeboPeakDetectionPreset": 0
+    }
+  },
+  "placeboColorMappingEnabled": {
+    "label": "Color Mapping Enabled",
+    "group": "Advanced picture",
+    "toggle": true
+  },
+  "placeboColorMappingPreset": {
+    "label": "Color Mapping Preset",
+    "group": "Advanced picture",
+    "options": [
+      {
+        "value": 0,
+        "label": "Custom"
+      },
+      {
+        "value": 1,
+        "label": "Default"
+      },
+      {
+        "value": 2,
+        "label": "High Quality"
+      }
+    ],
+    "requires": {
+      "placeboColorMappingEnabled": true
+    }
+  },
+  "placeboGamutMappingFunction": {
+    "label": "Gamut Mapping Function",
+    "group": "Advanced picture",
+    "options": [
+      {
+        "value": 0,
+        "label": "Clip"
+      },
+      {
+        "value": 1,
+        "label": "Perceptual"
+      },
+      {
+        "value": 2,
+        "label": "Soft Clip"
+      },
+      {
+        "value": 3,
+        "label": "Relative"
+      },
+      {
+        "value": 4,
+        "label": "Saturation"
+      },
+      {
+        "value": 5,
+        "label": "Absolute"
+      },
+      {
+        "value": 6,
+        "label": "Desaturate"
+      },
+      {
+        "value": 7,
+        "label": "Darken"
+      },
+      {
+        "value": 8,
+        "label": "Highlight"
+      },
+      {
+        "value": 9,
+        "label": "Linear"
+      }
+    ]
+  },
+  "placeboGamutMappingPerceptualDeadzone": {
+    "label": "Perceptual Deadzone",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.01
+  },
+  "placeboGamutMappingPerceptualStrength": {
+    "label": "Perceptual Strength",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.01
+  },
+  "placeboGamutMappingColorimetricGamma": {
+    "label": "Colorimetric Gamma",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 10.0,
+    "step": 0.01
+  },
+  "placeboGamutMappingSoftClipKnee": {
+    "label": "Soft Clip Knee",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.01
+  },
+  "placeboGamutMappingSoftClipDesat": {
+    "label": "Soft Clip Desaturation",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.01
+  },
+  "placeboGamutMappingLut3dSizeI": {
+    "label": "LUT 3D Size I",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 1024.0,
+    "step": 1.0
+  },
+  "placeboGamutMappingLut3dSizeC": {
+    "label": "LUT 3D Size C",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 1024.0,
+    "step": 1.0
+  },
+  "placeboGamutMappingLut3dSizeH": {
+    "label": "LUT 3D Size h",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 1024.0,
+    "step": 1.0
+  },
+  "placeboGamutMappingLut3dTricubicEnabled": {
+    "label": "LUT 3D Tricubic Enabled",
+    "group": "Advanced picture",
+    "toggle": true
+  },
+  "placeboGamutMappingGamutExpansionEnabled": {
+    "label": "Gamut Expansion Enabled",
+    "group": "Advanced picture",
+    "toggle": true
+  },
+  "placeboToneMappingFunction": {
+    "label": "Tone-mapping Function",
+    "group": "Advanced picture",
+    "options": [
+      {
+        "value": 0,
+        "label": "Clip"
+      },
+      {
+        "value": 1,
+        "label": "Spline"
+      },
+      {
+        "value": 2,
+        "label": "St2094-40"
+      },
+      {
+        "value": 3,
+        "label": "St-2094-10"
+      },
+      {
+        "value": 4,
+        "label": "Bt2390"
+      },
+      {
+        "value": 5,
+        "label": "Bt2446a"
+      },
+      {
+        "value": 6,
+        "label": "Reinhard"
+      },
+      {
+        "value": 7,
+        "label": "Mobius"
+      },
+      {
+        "value": 8,
+        "label": "Hable"
+      },
+      {
+        "value": 9,
+        "label": "Gamma"
+      },
+      {
+        "value": 10,
+        "label": "Linear"
+      },
+      {
+        "value": 11,
+        "label": "Linear Light"
+      }
+    ]
+  },
+  "placeboToneMappingKneeAdaptation": {
+    "label": "Knee Adaptation",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.01
+  },
+  "placeboToneMappingKneeMinimum": {
+    "label": "Knee Minimum",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 0.5,
+    "step": 0.01
+  },
+  "placeboToneMappingKneeMaximum": {
+    "label": "Knee Maximum",
+    "group": "Advanced picture",
+    "min": 0.5,
+    "max": 1.0,
+    "step": 0.01
+  },
+  "placeboToneMappingKneeDefault": {
+    "label": "Knee Default",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.01
+  },
+  "placeboToneMappingKneeOffset": {
+    "label": "Knee Offset",
+    "group": "Advanced picture",
+    "min": 0.5,
+    "max": 2.0,
+    "step": 0.01
+  },
+  "placeboToneMappingSlopeTuning": {
+    "label": "Slope Tuning",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 10.0,
+    "step": 0.1
+  },
+  "placeboToneMappingSlopeOffset": {
+    "label": "Slope Offset",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.01
+  },
+  "placeboToneMappingSplineContrast": {
+    "label": "Spline Contrast",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 1.5,
+    "step": 0.01
+  },
+  "placeboToneMappingReinhardContrast": {
+    "label": "Reinhard Contrast",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.01
+  },
+  "placeboToneMappingLinearKnee": {
+    "label": "Linear Knee",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.01
+  },
+  "placeboToneMappingExposure": {
+    "label": "Exposure",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 10.0,
+    "step": 0.1
+  },
+  "placeboToneMappingInverseToneMappingEnabled": {
+    "label": "Inverse Tone-mapping Enabled",
+    "group": "Advanced picture",
+    "toggle": true
+  },
+  "placeboToneMappingMetadata": {
+    "label": "Tone-mapping Metadata",
+    "group": "Advanced picture",
+    "options": [
+      {
+        "value": 0,
+        "label": "Any"
+      },
+      {
+        "value": 1,
+        "label": "None"
+      },
+      {
+        "value": 2,
+        "label": "HDR10"
+      },
+      {
+        "value": 3,
+        "label": "HDR10 Plus"
+      },
+      {
+        "value": 4,
+        "label": "Cie_y"
+      }
+    ]
+  },
+  "placeboToneMappingToneLutSize": {
+    "label": "Tone LUT Size",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 4096.0,
+    "step": 1.0
+  },
+  "placeboToneMappingContrastRecovery": {
+    "label": "Contrast Recovery",
+    "group": "Advanced picture",
+    "min": 0.0,
+    "max": 2.0,
+    "step": 0.01
+  },
+  "placeboToneMappingContrastSmoothness": {
+    "label": "Contrast Smoothness",
+    "group": "Advanced picture",
+    "min": 1.0,
+    "max": 32.0,
+    "step": 0.1
+  },
+  "displayTargetPrim": {
+    "label": "Target Primaries",
+    "group": "Advanced picture",
+    "options": [
+      {
+        "value": 0,
+        "label": "Auto"
+      },
+      {
+        "value": 1,
+        "label": "ITU-R Rec. BT.601 NTSC (Standard Gamut)"
+      },
+      {
+        "value": 2,
+        "label": "ITU-R Rec. BT.601 PAL (Standard Gamut)"
+      },
+      {
+        "value": 3,
+        "label": "ITU-R Rec. BT.709 (Standard Gamut)"
+      },
+      {
+        "value": 4,
+        "label": "ITU-R Rec. BT.470 M (Standard Gamut)"
+      },
+      {
+        "value": 5,
+        "label": "EBU Tech. 3213-E (Standard Gamut)"
+      },
+      {
+        "value": 6,
+        "label": "ITU-R Rec. BT.2020 (Wide Gamut)"
+      },
+      {
+        "value": 7,
+        "label": "Apple RGB (Wide Gamut)"
+      },
+      {
+        "value": 8,
+        "label": "Adobe RGB (Wide Gamut)"
+      },
+      {
+        "value": 9,
+        "label": "ProPhoto RGB (Wide Gamut)"
+      },
+      {
+        "value": 10,
+        "label": "CIE 1931 RGB primaries (Wide Gamut)"
+      },
+      {
+        "value": 11,
+        "label": "DCI-P3 (Wide Gamut)"
+      },
+      {
+        "value": 12,
+        "label": "DCI-P3 with D65 white point (Wide Gamut)"
+      },
+      {
+        "value": 13,
+        "label": "Panasonic V-Gamut (Wide Gamut)"
+      },
+      {
+        "value": 14,
+        "label": "Sony S-Gamut (Wide Gamut)"
+      },
+      {
+        "value": 15,
+        "label": "Traditional film primaries with Illuminant C (Wide Gamut)"
+      },
+      {
+        "value": 16,
+        "label": "ACES Primaries #0 (Wide Gamut)"
+      },
+      {
+        "value": 17,
+        "label": "ACES Primaries #1 (Wide Gamut)"
+      }
+    ]
+  },
+  "displayTargetTrc": {
+    "label": "Target Transfer Characteristics",
+    "group": "Advanced picture",
+    "options": [
+      {
+        "value": 0,
+        "label": "Auto"
+      },
+      {
+        "value": 1,
+        "label": "ITU-R Rec. BT.1886 (SDR)"
+      },
+      {
+        "value": 2,
+        "label": "IEC 61966-2-4 sRGB (SDR)"
+      },
+      {
+        "value": 3,
+        "label": "Linear light content (SDR)"
+      },
+      {
+        "value": 4,
+        "label": "IPure power gamma 1.8 (SDR)"
+      },
+      {
+        "value": 5,
+        "label": "Pure power gamma 2.0 (SDR)"
+      },
+      {
+        "value": 6,
+        "label": "Pure power gamma 2.2 (SDR)"
+      },
+      {
+        "value": 7,
+        "label": "Pure power gamma 2.4 (SDR)"
+      },
+      {
+        "value": 8,
+        "label": "Pure power gamma 2.6 (SDR)"
+      },
+      {
+        "value": 9,
+        "label": "Pure power gamma 2.8 (SDR)"
+      },
+      {
+        "value": 10,
+        "label": "ProPhoto RGB (SDR)"
+      },
+      {
+        "value": 11,
+        "label": "Digital Cinema Distribution Master (SDR)"
+      },
+      {
+        "value": 12,
+        "label": "ITU-R BT.2100 PQ / SMPTE ST2048 (HDR)"
+      },
+      {
+        "value": 13,
+        "label": "ITU-R BT.2100 HLG / ARIB STD-B67 (HDR)"
+      },
+      {
+        "value": 14,
+        "label": "Panasonic V-Log (HDR)"
+      },
+      {
+        "value": 15,
+        "label": "Sony S-Log1 (HDR)"
+      },
+      {
+        "value": 16,
+        "label": "Sony S-Log2 (HDR)"
+      }
+    ]
+  },
+  "displayTargetPeak": {
+    "label": "Target peak brightness (nits, 0 for automatic)",
+    "group": "Advanced picture",
+    "min": 0,
+    "max": 10000.0,
+    "step": 1
+  },
+  "displayTargetContrast": {
+    "label": "Display contrast (0 for automatic, −1 for infinite)",
+    "group": "Advanced picture",
+    "min": -1,
+    "max": 1000000.0,
+    "step": 1
+  },
+  "decoder": {
+    "label": "Hardware decoder",
+    "group": "Picture",
+    "devices": "availableDecoders"
+  },
+  "audioOutDevice": {
+    "label": "Output device",
+    "group": "Sound",
+    "devices": "availableAudioOutDevices"
+  },
+  "audioInDevice": {
+    "label": "Microphone",
+    "group": "Sound",
+    "devices": "availableAudioInDevices"
+  },
+  "pictureDetail": {
+    "group": "Picture",
+    "label": "Fine detail",
+    "min": 0,
+    "max": 100,
+    "step": 1
+  },
+  "audioBufferSize": {
+    "label": "Audio buffer size",
+    "group": "Sound",
+    "options": [
+      {
+        "label": "Automatic",
+        "value": 0
+      },
+      {
+        "label": "10 ms",
+        "value": 1920
+      },
+      {
+        "label": "20 ms",
+        "value": 3840
+      },
+      {
+        "label": "30 ms",
+        "value": 5760
+      },
+      {
+        "label": "40 ms",
+        "value": 7680
+      },
+      {
+        "label": "50 ms",
+        "value": 9600
+      },
+      {
+        "label": "60 ms",
+        "value": 11520
+      },
+      {
+        "label": "70 ms",
+        "value": 13440
+      },
+      {
+        "label": "80 ms",
+        "value": 15360
+      },
+      {
+        "label": "90 ms",
+        "value": 17280
+      },
+      {
+        "label": "100 ms",
+        "value": 19200
+      }
+    ]
+  },
+  "hapticOverride": {
+    "label": "Haptic strength override",
+    "group": "Input",
+    "min": 0,
+    "max": 2,
+    "step": 0.1
+  },
+  "directFrameMapping": {
+    "label": "Direct frame mapping (restart required)",
+    "group": "Picture",
+    "toggle": true
+  }
+}

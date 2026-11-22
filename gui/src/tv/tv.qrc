@@ -1,0 +1,6 @@
+<RCC><qresource prefix="/tv">
+    <file>index.html</file>
+    <file>menu.js</file>
+    <file>settings.json</file>
+    <file>build.css</file>
+</qresource></RCC>

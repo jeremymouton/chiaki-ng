@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
-import QtQuick.Controls.Material
 
 import org.streetpea.chiaking
 
@@ -10,6 +9,35 @@ import "controls" as C
 DialogView {
     property bool ps5: true
     property alias host: hostField.text
+    readonly property var tvForm: logDialog.visible ? ({
+        id:"registrationProgress",title:qsTr("Registering console"),text:logArea.text || qsTr("Contacting your console…"),
+        actions:[{id:"back",label:logDialog.standardButtons === Dialog.Close ? qsTr("Done") : qsTr("Close")}]
+    }) : ({
+        id:"registration",title:qsTr("Register console"),
+        text:qsTr("On your console, open Remote Play settings and choose Link Device. Enter the eight-digit code here."),
+        fields:[{id:"host",label:qsTr("Console address"),value:hostField.text,required:true},
+            {id:"target",label:qsTr("Console"),type:"choice",value:String(consoleButtons.checkedButton?.target ?? 1000100),
+             options:[ps5_0,ps4_8,ps4_75,ps4_7].map(b=>({label:b.text,value:String(b.target)}))},
+            {id:"account",label:qsTr("PSN account ID (base64)"),unless:{target:"800"},required:!accountId.text,placeholder:accountId.text ? qsTr("Use saved account") : ""},
+            {id:"online",label:qsTr("PSN online ID"),when:{target:"800"},required:true},
+            {id:"pin",label:qsTr("Link device code"),type:"pin",pattern:"[0-9]{8}",max:8,required:true},
+            {id:"cpin",label:qsTr("Console login PIN (optional)"),type:"pin",pattern:"[0-9]{4}",max:4}],
+        actions:[{id:"save",label:qsTr("Register"),validate:true},{id:"login",label:qsTr("Find account ID")},{id:"lookup",label:qsTr("Public lookup")},{id:"back",label:qsTr("Cancel")}]
+    })
+    function tvSubmit(action, fields) {
+        if (logDialog.visible) { if (action === "back") logDialog.close(); return; }
+        if (action === "back") { close(); return; }
+        hostField.text = String(fields.host || "").trim();
+        const target = [ps5_0,ps4_8,ps4_75,ps4_7].find(b => String(b.target) === fields.target);
+        if (target) target.checked = true;
+        if (ps4_7.checked) onlineId.text = String(fields.online || "").trim();
+        else if (fields.account) accountId.text = fields.account.trim();
+        pin.text = String(fields.pin || "");
+        cpin.text = String(fields.cpin || "");
+        if (action === "login") loginButton.clicked();
+        else if (action === "lookup") lookupButton.clicked();
+        else if (action === "save" && target && buttonEnabled) accepted();
+    }
     title: qsTr("Register Console")
     buttonText: qsTr("Register")
     buttonEnabled: hostField.text.trim() && pin.acceptableInput && cpin.acceptableInput && (!onlineId.visible || onlineId.text.trim()) && (!accountId.visible || accountId.text.trim())
@@ -102,7 +130,6 @@ DialogView {
                     text: qsTr("PSN Login")
                     onClicked: stack.push(psnLoginDialogComponent, {login: true, callback: (id) => accountId.text = id})
                     visible: !Chiaki.settings.psnAccountId
-                    Material.roundedScale: Material.SmallScale
                     KeyNavigation.priority: KeyNavigation.BeforeItem
                     KeyNavigation.up: hostField
                     KeyNavigation.left: accountId
@@ -121,7 +148,6 @@ DialogView {
                     text: qsTr("Public Lookup")
                     onClicked: stack.push(psnLoginDialogComponent, {login: false, callback: (id) => accountId.text = id})
                     visible: !Chiaki.settings.psnAccountId
-                    Material.roundedScale: Material.SmallScale
                     KeyNavigation.up: hostField
                     KeyNavigation.priority: KeyNavigation.BeforeItem
                     KeyNavigation.left: loginButton
@@ -213,7 +239,6 @@ DialogView {
                 modal: true
                 closePolicy: Popup.NoAutoClose
                 standardButtons: Dialog.Cancel
-                Material.roundedScale: Material.MediumScale
                 onOpened: logArea.forceActiveFocus(Qt.TabFocusReason)
                 onClosed: stack.pop();
 
