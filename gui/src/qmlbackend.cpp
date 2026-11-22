@@ -877,6 +877,8 @@ QVariantList QmlBackend::hosts() const
         m["manual"] = false;
         m["display"] = true;
         m["name"] = host.GetName();
+        if (settings->GetNicknameRegisteredHostRegistered(host.GetName()))
+            m["mac"] = settings->GetNicknameRegisteredHost(host.GetName()).GetServerMAC().ToString();
         m["duid"] = host.GetDuid();
         m["address"] = "";
         m["registered"] = true;

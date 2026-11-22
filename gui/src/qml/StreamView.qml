@@ -16,7 +16,16 @@ Item {
     property bool sessionLoading: true
     property list<Item> restoreFocusItems
     readonly property bool useSeparateMenuWindow: Chiaki.window.runtimeRendererBackend === 1
-    readonly property int streamMenuHeight: 200
+    property bool advancedStreamControls: false
+    readonly property int streamMenuHeight: advancedStreamControls ? Math.min(height, 200) : Math.min(height, Math.max(310, height * 0.60))
+    onStreamMenuHeightChanged: updateSeparateMenuGeometry()
+    function setAdvancedControls(advanced) {
+        advancedStreamControls = advanced;
+        if (!useSeparateMenuWindow) {
+            const target = advanced ? inlineMenuContent.item.initialFocusItem : inlineActions.moreItem;
+            target.forceActiveFocus(Qt.TabFocusReason);
+        }
+    }
     readonly property bool streamStatsVisible: Chiaki.settings.showStreamStats && Chiaki.session && !(menuController.open || menuController.closing) && !sessionLoading && !sessionError && !(Chiaki.settings.audioVideoDisabled & 0x02)
     property int separateMenuX: 0
     property int separateMenuY: 0
@@ -122,6 +131,7 @@ Item {
             if (open)
                 close();
             else {
+                view.advancedStreamControls = false;
                 if (useSeparateMenuWindow) {
                     view.updateSeparateMenuGeometry();
                     view.grabInput(null);
@@ -483,19 +493,14 @@ Item {
                 ToolButton {
                     id: closeButton
                     Layout.rightMargin: 20
-                    text: "×"
+                    text: qsTr("Back")
                     padding: 10
-                    font.pixelSize: 50
+                    font.pixelSize: 24
                     down: activeFocus
-                    onClicked: {
-                        if (Chiaki.session)
-                            Chiaki.window.close();
-                        else
-                            root.showMainView();
-                    }
+                    onClicked: view.setAdvancedControls(false)
                     KeyNavigation.right: volumeSlider
                     Keys.onReturnPressed: clicked()
-                    Keys.onEscapePressed: menuController.close()
+                    Keys.onEscapePressed: view.setAdvancedControls(false)
                 }
 
             ToolSeparator {
@@ -516,7 +521,7 @@ Item {
                 onMoved: Chiaki.settings.audioVolume = value
                 KeyNavigation.left: closeButton
                 KeyNavigation.right: muteButton
-                Keys.onEscapePressed: menuController.close()
+                Keys.onEscapePressed: view.setAdvancedControls(false)
                 Label {
                     anchors {
                         top: parent.bottom
@@ -546,7 +551,7 @@ Item {
                 KeyNavigation.left: volumeSlider
                 KeyNavigation.right: zoomButton
                 Keys.onReturnPressed: toggled()
-                Keys.onEscapePressed: menuController.close()
+                Keys.onEscapePressed: view.setAdvancedControls(false)
             }
 
             ToolButton {
@@ -564,7 +569,7 @@ Item {
                         stretchButton
                 }
                 Keys.onReturnPressed: toggled()
-                Keys.onEscapePressed: menuController.close()
+                Keys.onEscapePressed: view.setAdvancedControls(false)
             }
 
             Slider {
@@ -619,7 +624,7 @@ Item {
                 }
                 KeyNavigation.right: defaultButton
                 Keys.onReturnPressed: toggled()
-                Keys.onEscapePressed: menuController.close()
+                Keys.onEscapePressed: view.setAdvancedControls(false)
             }
 
             ToolButton {
@@ -635,7 +640,7 @@ Item {
                 KeyNavigation.left: stretchButton
                 KeyNavigation.right: highQualityButton
                 Keys.onReturnPressed: toggled()
-                Keys.onEscapePressed: menuController.close()
+                Keys.onEscapePressed: view.setAdvancedControls(false)
             }
 
             ToolSeparator {
@@ -656,7 +661,7 @@ Item {
                 KeyNavigation.left: defaultButton
                 KeyNavigation.right: highQualitySpatialButton
                 Keys.onReturnPressed: toggled()
-                Keys.onEscapePressed: menuController.close()
+                Keys.onEscapePressed: view.setAdvancedControls(false)
             }
 
             ToolButton {
@@ -672,7 +677,7 @@ Item {
                 KeyNavigation.left: highQualityButton
                 KeyNavigation.right: highQualityAdvancedSpatialButton
                 Keys.onReturnPressed: toggled()
-                Keys.onEscapePressed: menuController.close()
+                Keys.onEscapePressed: view.setAdvancedControls(false)
             }
 
             ToolButton {
@@ -688,7 +693,7 @@ Item {
                 KeyNavigation.left: highQualitySpatialButton
                 KeyNavigation.right: customButton
                 Keys.onReturnPressed: toggled()
-                Keys.onEscapePressed: menuController.close()
+                Keys.onEscapePressed: view.setAdvancedControls(false)
             }
 
             ToolSeparator {
@@ -710,7 +715,7 @@ Item {
                 KeyNavigation.left: highQualityAdvancedSpatialButton
                 KeyNavigation.right: displaySettingsButton
                 Keys.onReturnPressed: toggled()
-                Keys.onEscapePressed: menuController.close()
+                Keys.onEscapePressed: view.setAdvancedControls(false)
             }
 
             ToolButton {
@@ -731,7 +736,7 @@ Item {
                     menuController.close();
                     clicked();
                 }
-                Keys.onEscapePressed: menuController.close()
+                Keys.onEscapePressed: view.setAdvancedControls(false)
             }
 
             ToolButton {
@@ -747,7 +752,7 @@ Item {
                     menuController.close();
                     clicked();
                 }
-                Keys.onEscapePressed: menuController.close()
+                Keys.onEscapePressed: view.setAdvancedControls(false)
             }
             }
 
@@ -858,7 +863,8 @@ Item {
         enabled: !useSeparateMenuWindow && menuController.open
         onVisibleChanged: {
             if (visible)
-                view.grabInput(inlineMenuContent.item ? inlineMenuContent.item.initialFocusItem : null);
+                view.grabInput(inlineActions.firstItem);
+            if (visible) inlineActions.reset();
         }
 
         Behavior on y {
@@ -879,11 +885,22 @@ Item {
             anchors.fill: parent
             active: !useSeparateMenuWindow
             sourceComponent: menuContentComponent
+            visible: view.advancedStreamControls
+        }
+        StreamActions {
+            id: inlineActions
+            anchors.fill: parent
+            visible: !view.advancedStreamControls
+            onResumeRequested: menuController.close()
+            onAdvancedRequested: view.setAdvancedControls(true)
+            onDisconnectRequested: Chiaki.session ? Chiaki.window.close() : root.showMainView()
         }
     }
 
     StreamMenuWindow {
         id: separateMenuWindow
+        advanced: view.advancedStreamControls
+        onChangeAdvanced: enabled => view.setAdvancedControls(enabled)
         transientParent: view.hostWindow
         x: separateMenuX
         y: menuController.open ? separateMenuY : separateMenuY + streamMenuHeight

@@ -12,6 +12,8 @@ Window {
     property bool open: false
     property bool closing: false
 
+    property bool advanced: false
+    signal changeAdvanced(bool enabled)
     signal closeRequested()
     signal displaySettingsRequested()
     signal placeboSettingsRequested()
@@ -25,7 +27,8 @@ Window {
 
     function focusInitialItem() {
         requestActivate();
-        closeButton.forceActiveFocus(Qt.TabFocusReason);
+        if (advanced) closeButton.forceActiveFocus(Qt.TabFocusReason);
+        else quickActions.reset();
     }
 
     onVisibleChanged: {
@@ -40,7 +43,10 @@ Window {
 
     Shortcut {
         sequence: StandardKey.Cancel
-        onActivated: streamMenuWindow.closeRequested()
+        onActivated: {
+            if (advanced) streamMenuWindow.changeAdvanced(false);
+            else quickActions.back();
+        }
     }
 
     Shortcut {
@@ -72,11 +78,25 @@ Window {
         }
     }
 
+    onAdvancedChanged: {
+        if (!open) return;
+        if (advanced) closeButton.forceActiveFocus(Qt.TabFocusReason);
+        else quickActions.moreItem.forceActiveFocus(Qt.TabFocusReason);
+    }
+    StreamActions {
+        id: quickActions
+        anchors.fill: parent
+        visible: !streamMenuWindow.advanced
+        onResumeRequested: streamMenuWindow.closeRequested()
+        onAdvancedRequested: streamMenuWindow.changeAdvanced(true)
+        onDisconnectRequested: Chiaki.session ? Chiaki.window.close() : streamMenuWindow.mainViewRequested()
+    }
     FocusScope {
+        visible: streamMenuWindow.advanced
         anchors.fill: parent
         focus: true
         Keys.onMenuPressed: streamMenuWindow.closeRequested()
-        Keys.onEscapePressed: streamMenuWindow.closeRequested()
+        Keys.onEscapePressed: streamMenuWindow.changeAdvanced(false)
 
         Rectangle {
             anchors.fill: parent
@@ -95,20 +115,15 @@ Window {
             ToolButton {
                 id: closeButton
                 Layout.rightMargin: 20
-                text: "×"
+                text: qsTr("Back")
                 padding: 10
-                font.pixelSize: 50
+                font.pixelSize: 24
                 down: activeFocus
                 activeFocusOnTab: true
-                onClicked: {
-                    if (Chiaki.session)
-                        Chiaki.window.close();
-                    else
-                        streamMenuWindow.mainViewRequested();
-                }
+                onClicked: streamMenuWindow.changeAdvanced(false)
                 KeyNavigation.right: volumeSlider
                 Keys.onReturnPressed: clicked()
-                Keys.onEscapePressed: streamMenuWindow.closeRequested()
+                Keys.onEscapePressed: streamMenuWindow.changeAdvanced(false)
             }
 
             ToolSeparator {
@@ -129,7 +144,7 @@ Window {
                 onMoved: Chiaki.settings.audioVolume = value
                 KeyNavigation.left: closeButton
                 KeyNavigation.right: muteButton
-                Keys.onEscapePressed: streamMenuWindow.closeRequested()
+                Keys.onEscapePressed: streamMenuWindow.changeAdvanced(false)
 
                 Label {
                     anchors {
@@ -158,7 +173,7 @@ Window {
                 KeyNavigation.left: volumeSlider
                 KeyNavigation.right: zoomButton
                 Keys.onReturnPressed: toggled()
-                Keys.onEscapePressed: streamMenuWindow.closeRequested()
+                Keys.onEscapePressed: streamMenuWindow.changeAdvanced(false)
             }
 
             ToolButton {
@@ -171,7 +186,7 @@ Window {
                 KeyNavigation.left: muteButton
                 KeyNavigation.right: Chiaki.window.videoMode == ChiakiWindow.VideoMode.Zoom ? zoomFactor : stretchButton
                 Keys.onReturnPressed: toggled()
-                Keys.onEscapePressed: streamMenuWindow.closeRequested()
+                Keys.onEscapePressed: streamMenuWindow.changeAdvanced(false)
             }
 
             Slider {
@@ -220,7 +235,7 @@ Window {
                 KeyNavigation.left: Chiaki.window.videoMode == ChiakiWindow.VideoMode.Zoom ? zoomFactor : zoomButton
                 KeyNavigation.right: defaultButton
                 Keys.onReturnPressed: toggled()
-                Keys.onEscapePressed: streamMenuWindow.closeRequested()
+                Keys.onEscapePressed: streamMenuWindow.changeAdvanced(false)
             }
 
             ToolButton {
@@ -236,7 +251,7 @@ Window {
                 KeyNavigation.left: stretchButton
                 KeyNavigation.right: highQualityButton
                 Keys.onReturnPressed: toggled()
-                Keys.onEscapePressed: streamMenuWindow.closeRequested()
+                Keys.onEscapePressed: streamMenuWindow.changeAdvanced(false)
             }
 
             ToolSeparator {
@@ -257,7 +272,7 @@ Window {
                 KeyNavigation.left: defaultButton
                 KeyNavigation.right: highQualitySpatialButton
                 Keys.onReturnPressed: toggled()
-                Keys.onEscapePressed: streamMenuWindow.closeRequested()
+                Keys.onEscapePressed: streamMenuWindow.changeAdvanced(false)
             }
 
             ToolButton {
@@ -273,7 +288,7 @@ Window {
                 KeyNavigation.left: highQualityButton
                 KeyNavigation.right: highQualityAdvancedSpatialButton
                 Keys.onReturnPressed: toggled()
-                Keys.onEscapePressed: streamMenuWindow.closeRequested()
+                Keys.onEscapePressed: streamMenuWindow.changeAdvanced(false)
             }
 
             ToolButton {
@@ -289,7 +304,7 @@ Window {
                 KeyNavigation.left: highQualitySpatialButton
                 KeyNavigation.right: customButton
                 Keys.onReturnPressed: toggled()
-                Keys.onEscapePressed: streamMenuWindow.closeRequested()
+                Keys.onEscapePressed: streamMenuWindow.changeAdvanced(false)
             }
 
             ToolSeparator {
@@ -311,7 +326,7 @@ Window {
                 KeyNavigation.left: highQualityAdvancedSpatialButton
                 KeyNavigation.right: displaySettingsButton
                 Keys.onReturnPressed: toggled()
-                Keys.onEscapePressed: streamMenuWindow.closeRequested()
+                Keys.onEscapePressed: streamMenuWindow.changeAdvanced(false)
             }
 
             ToolButton {
@@ -324,7 +339,7 @@ Window {
                 KeyNavigation.left: customButton
                 KeyNavigation.right: Chiaki.window.videoPreset == ChiakiWindow.VideoPreset.Custom ? placeboSettingsButton : displaySettingsButton
                 Keys.onReturnPressed: clicked()
-                Keys.onEscapePressed: streamMenuWindow.closeRequested()
+                Keys.onEscapePressed: streamMenuWindow.changeAdvanced(false)
             }
 
             ToolButton {
@@ -337,7 +352,7 @@ Window {
                 onClicked: streamMenuWindow.placeboSettingsRequested()
                 KeyNavigation.left: displaySettingsButton
                 Keys.onReturnPressed: clicked()
-                Keys.onEscapePressed: streamMenuWindow.closeRequested()
+                Keys.onEscapePressed: streamMenuWindow.changeAdvanced(false)
             }
         }
 

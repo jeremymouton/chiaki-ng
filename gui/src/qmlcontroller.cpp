@@ -60,7 +60,11 @@ QmlController::QmlController(Controller *c, uint32_t shortcut, QObject *t, QObje
                 pressed_key = k.second;
                 sendKey(pressed_key);
                 repeat_running = 0;
-                repeat_timer->start(250);
+                if (k.first & (CHIAKI_CONTROLLER_BUTTON_DPAD_UP | CHIAKI_CONTROLLER_BUTTON_DPAD_DOWN |
+                               CHIAKI_CONTROLLER_BUTTON_DPAD_LEFT | CHIAKI_CONTROLLER_BUTTON_DPAD_RIGHT))
+                    repeat_timer->start(250);
+                else
+                    repeat_timer->stop();
             } else if (old_pressed && !pressed && pressed_key == k.second) {
                 repeat_timer->stop();
                 repeat_running = 1;

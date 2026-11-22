@@ -5131,6 +5131,7 @@ renderer_backend_ready:
     QQuickWindow::setDefaultAlphaBuffer(true);
     QQuickWindow::setGraphicsApi(render_backend == RenderBackend::Vulkan ? QSGRendererInterface::Vulkan : QSGRendererInterface::OpenGL);
     quick_window = new QQuickWindow(quick_render);
+    qGuiApp->installEventFilter(this);
     if (render_backend == RenderBackend::Vulkan) {
         quick_window->setVulkanInstance(qt_vk_inst);
         quick_window->setGraphicsDevice(QQuickGraphicsDevice::fromDeviceObjects(placebo_vulkan->phys_device, placebo_vulkan->device, placebo_vulkan->queue_graphics.index));
@@ -7701,6 +7702,40 @@ bool QmlMainWindow::nvidiaCard() const
     return nvidia_card;
 }
 
+bool QmlMainWindow::eventFilter(QObject *receiver, QEvent *event)
+{
+    if ((event->type() != QEvent::KeyPress && event->type() != QEvent::KeyRelease)
+        || (receiver != this && !qobject_cast<QQuickWindow *>(receiver)))
+        return false;
+
+    auto *key = static_cast<QKeyEvent *>(event);
+    if (key->modifiers() & ~Qt::KeypadModifier)
+        return false;
+
+    if (session && !grab_input) {
+        // A TV remote has no controller chord to open the stream menu.
+        if (receiver == this && key->key() == Qt::Key_Back) {
+            if (event->type() == QEvent::KeyPress && !key->isAutoRepeat())
+                emit menuRequested();
+            return true;
+        }
+        return false;
+    }
+
+    int mapped;
+    switch (key->key()) {
+    case Qt::Key_Select:
+    case Qt::Key_Enter: mapped = Qt::Key_Return; break;
+    case Qt::Key_Back: mapped = Qt::Key_Escape; break;
+    default: return false;
+    }
+    if (!key->isAutoRepeat()) {
+        QKeyEvent navigation(event->type(), mapped, Qt::NoModifier);
+        QCoreApplication::sendEvent(receiver, &navigation);
+    }
+    return true;
+}
+
 bool QmlMainWindow::event(QEvent *event)
 {
     switch (event->type()) {
@@ -7719,6 +7754,10 @@ bool QmlMainWindow::event(QEvent *event)
             return true;
         }
         QGuiApplication::sendEvent(quick_window, event);
+        break;
+    case QEvent::Wheel:
+        if (!session || grab_input)
+            return QGuiApplication::sendEvent(quick_window, event);
         break;
     case QEvent::MouseButtonDblClick:
         if(!settings->GetFullscreenDoubleClickEnabled())

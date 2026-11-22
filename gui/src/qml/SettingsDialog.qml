@@ -14,12 +14,26 @@ DialogView {
         PS4,
         PS5
     }
+    property string entrySection: "general"
+    property bool enteringFromLauncher: entrySection !== "general"
     property int selectedConsole: SettingsDialog.Console.PS5
     property bool quitControllerMapping: true
     id: dialog
     title: qsTr("Settings")
     header: qsTr("* Defaults in () to right of value or marked with (Default)")
     buttonVisible: false
+    StackView.onStatusChanged: {
+        if (StackView.status === StackView.Active && enteringFromLauncher) {
+            enteringFromLauncher = false;
+            Qt.callLater(function() {
+                if (dialog.entrySection === "video")
+                    renderPresetChoice.forceActiveFocus(Qt.TabFocusReason);
+                else
+                    dialog.focusCurrentTabFirstItem();
+                dialog.ensureActiveFocusVisible();
+            });
+        }
+    }
     function flickContainsItem(flick, item) {
         let current = item;
         while (current) {
@@ -167,6 +181,11 @@ DialogView {
     Item {
         TabBar {
             id: bar
+            Component.onCompleted: {
+                const sections = { video: 1, keys: 5, controllers: 6 };
+                if (dialog.entrySection in sections)
+                    setCurrentIndex(sections[dialog.entrySection]);
+            }
             anchors {
                 top: parent.top
                 left: parent.left
@@ -930,6 +949,8 @@ DialogView {
                     }
 
                     C.ComboBox {
+                        id: renderPresetChoice
+                        Accessible.name: qsTr("Render preset")
                         Layout.preferredWidth: 520
                         model: [qsTr("Fast"), qsTr("Default"), qsTr("High Quality"), qsTr("High Quality + Spatial Upscaling"), qsTr("High Quality + Advanced Spatial Upscaling"), qsTr("Custom")]
                         currentIndex: Chiaki.settings.videoPreset
