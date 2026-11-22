@@ -1,4 +1,5 @@
 #include "framescheduler.h"
+#include "cadence.h"
 #include <algorithm>
 #include <cmath>
 
@@ -147,20 +148,19 @@ void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
         return;
     }
 
-    // Remote Play can carry each 30 fps game frame in two successive 60 Hz transport slots.
-    if (delta < .025)
+    if (delta < .025 && repeatsFrame(previous.get(), current.get()))
         return;
     const qint64 due = originUs + offset + presentationDelayUs;
-    const int multiplier = fps / 30;
+    const int steps = outputSteps(delta, fps);
     queue({ current, frame.pts, due, true });
-    if (!busy) {
+    if (steps > 1 && !busy) {
         busy = true;
         const double start = previousPts;
-        worker.start([this, first = previous, current, gen = generation, start, delta, due, multiplier, method = method] {
-            auto images = engine.interpolate(first, current, multiplier, method);
+        worker.start([this, first = previous, current, gen = generation, start, delta, due, steps, method = method] {
+            auto images = engine.interpolate(first, current, steps, method);
             QMetaObject::invokeMethod(
                 this,
-                [this, first, current, gen, start, delta, due, multiplier, images = std::move(images)] {
+                [this, first, current, gen, start, delta, due, steps, images = std::move(images)] {
                     busy = false;
                     if (gen != generation)
                         return;
@@ -180,7 +180,7 @@ void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
                         setStatus({});
                     for (size_t i = 0; i < images.size(); ++i) {
                         if (images[i] == first || images[i] == current) continue;
-                        const double phase = double(i + 1) / multiplier;
+                        const double phase = double(i + 1) / steps;
                         const qint64 deadline = due - std::llround((1 - phase) * delta * 1.e6);
                         // Old jobs may complete after their source frame has already been shown.
                         if (clock.nsecsElapsed() / 1000 - deadline < 1000000 / fps) {

@@ -81,6 +81,7 @@ if(APPLE)
 		include/macWakeSleep.h
 		src/macWakeSleep.cpp
 		src/framegen/metalframes.mm
+		src/framegen/cadence.cpp
 		src/framegen/framescheduler.cpp
 		src/framegen/framegen.qrc
 	)
@@ -198,5 +199,12 @@ if(CHIAKI_ENABLE_TESTS)
             "-framework AppKit" "-framework CoreGraphics" "-framework Metal")
         add_test(NAME frame-generation COMMAND chiaki-frame-generation-test)
         set_tests_properties(frame-generation PROPERTIES SKIP_RETURN_CODE 77)
+        add_executable(chiaki-frame-cadence-test tests/framecadence.cpp src/framegen/cadence.cpp
+            src/framegen/framescheduler.cpp src/framegen/metalframes.mm src/framegen/framegen.qrc)
+        target_include_directories(chiaki-frame-cadence-test PRIVATE include src/framegen)
+        target_link_libraries(chiaki-frame-cadence-test PRIVATE chiaki-lib Qt::Gui FFMPEG::avutil
+            "-framework AppKit" "-framework CoreGraphics" "-framework Metal")
+        add_test(NAME frame-cadence COMMAND chiaki-frame-cadence-test)
+        set_tests_properties(frame-cadence PROPERTIES SKIP_RETURN_CODE 77)
     endif()
 endif()
