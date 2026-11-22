@@ -59,6 +59,7 @@ class DeferredSwapThread;
 class QmlMainWindow : public QWindow
 {
     Q_OBJECT
+    Q_PROPERTY(int pictureSplit READ pictureSplit WRITE setPictureSplit NOTIFY pictureSplitChanged)
     Q_PROPERTY(bool hasVideo READ hasVideo NOTIFY hasVideoChanged)
     Q_PROPERTY(int droppedFrames READ droppedFrames NOTIFY droppedFramesChanged)
     Q_PROPERTY(bool keepVideo READ keepVideo WRITE setKeepVideo NOTIFY keepVideoChanged)
@@ -150,6 +151,8 @@ public:
     void compareSavedPicture(bool saved);
     void endPictureTrial(bool keep);
     QSize sourceVideoSize() const { return source_video_size; }
+    int pictureSplit() const { return picture_split.loadAcquire(); }
+    void setPictureSplit(int percent);
     int pictureDetail() const { return picture_detail.loadRelaxed(); }
     void setPictureDetail(int strength);
 #ifdef Q_OS_MACOS
@@ -186,6 +189,7 @@ public slots:
     AVBufferRef *vulkanHwDeviceCtx();
 
 signals:
+    void pictureSplitChanged();
     void frameGenerationChanged();
     void hasVideoChanged();
     void droppedFramesChanged();
@@ -340,6 +344,7 @@ private:
     std::atomic<VideoMode> video_mode = VideoMode::Normal;
     std::atomic<float> zoom_factor = 0;
     QSize source_video_size{0, 0};
+    QAtomicInteger<int> picture_split = -1;
     QAtomicInteger<int> picture_detail = 0;
     std::atomic<VideoPreset> video_preset = VideoPreset::HighQuality;
     Settings *settings = {};
@@ -374,6 +379,11 @@ private:
     pl_opengl placebo_opengl = {};
     pl_swapchain placebo_swapchain = {};
     pl_renderer placebo_renderer = {};
+    pl_renderer original_renderer = {};
+    pl_tex original_picture = {};
+    std::array<pl_tex, 4> original_planes{};
+    bool renderOriginalPicture(const pl_frame &source, const pl_frame &display, const QSize &size);
+    void releaseOriginalPicture();
     pl_queue placebo_queue = {};
     std::array<pl_tex, 8> placebo_tex{};
     VkSurfaceKHR surface = VK_NULL_HANDLE;

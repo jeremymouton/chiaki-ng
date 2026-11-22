@@ -6,6 +6,55 @@ import org.streetpea.chiaking
 
 Item {
     id: root
+    Item {
+        id: wipe
+        anchors.fill: parent
+        z: 100
+        visible: Chiaki.window.pictureSplit >= 0
+        readonly property real edge: Math.round(width * Chiaki.window.pictureSplit / 100)
+        Rectangle {
+            x: wipe.edge - width / 2
+            width: 2
+            height: parent.height
+            color: "#f5f5ff"
+            border.width: 0.5
+            border.color: "#494854"
+        }
+        Repeater {
+            model: [qsTr("Original"), qsTr("Filtered")]
+            Rectangle {
+                required property int index
+                required property string modelData
+                x: index === 0 ? wipe.edge - width - 8 : wipe.edge + 8
+                y: 14
+                width: tag.implicitWidth + 20
+                height: tag.implicitHeight + 10
+                visible: x >= 0 && x + width <= wipe.width
+                radius: height / 2
+                color: "#db191923"
+                Text {
+                    id: tag
+                    anchors.centerIn: parent
+                    text: modelData
+                    color: "#f5f5ff"
+                    font.pixelSize: 16
+                }
+            }
+        }
+        MouseArea {
+            width: 42
+            height: parent.height
+            x: Math.max(0, Math.min(wipe.width - width, wipe.edge - width / 2))
+            cursorShape: Qt.SplitHCursor
+            preventStealing: true
+            function moveDivider(mouse) {
+                const point = mapToItem(wipe, mouse.x, mouse.y)
+                Chiaki.window.pictureSplit = Math.max(0, Math.min(100, Math.round(100 * point.x / wipe.width)))
+            }
+            onPressed: mouse => moveDivider(mouse)
+            onPositionChanged: mouse => { if (pressed) moveDivider(mouse) }
+        }
+    }
     readonly property var tvForm: {
         if (infoDialog.visible)
             return {id:"info", title:infoDialog.title, text:infoDialog.text, actions:[{id:"back",label:qsTr("OK")}]};

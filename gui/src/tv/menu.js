@@ -54,6 +54,7 @@ let settingsOpener = "settings-nav";
 let expandedPicture = false;
 let motionOpen = false;
 let liveTools = false;
+let sampleSplit = -1;
 let sampleTrial = 0,
     sampleOriginal = false;
 const sampleFrame = document.querySelector("#sample-frame");
@@ -290,8 +291,8 @@ function sampleCard() {
     const start = button("", "sample", "primary", () => {
         sampleTrial = state.values.pictureDetail;
         sampleOriginal = false;
-        sampleFrame.querySelector("img").src =
-            document.querySelector("#poster").content.firstElementChild.src;
+        sampleSplit = -1;
+        useSampleSource(document.querySelector("#poster").content.firstElementChild.src);
         route("sample", sampleTrial < 100 ? "detail-more" : "detail-less");
         if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) send("sample");
     });
@@ -303,13 +304,93 @@ function sampleCard() {
     );
     return aside;
 }
+function useSampleSource(src) {
+    for (const image of sampleFrame.querySelectorAll("img")) {
+        if (src) image.src = src;
+        else image.removeAttribute("src");
+    }
+}
 window.tvSample = function (src) {
-    if (page === "sample" && state?.screen === "home") sampleFrame.querySelector("img").src = src;
+    if (page === "sample" && state?.screen === "home") useSampleSource(src);
 };
 function leaveSample(keep) {
     if (keep) setValue("pictureDetail", sampleTrial);
     route("settings", "sample");
 }
+function updateDivider(value, sample) {
+    const range = document.querySelector('[data-key="divider"]');
+    if (range && value >= 0) {
+        range.value = value;
+        range.setAttribute("aria-valuetext", value + "% original, " + (100 - value) + "% filtered");
+    }
+    if (sample) {
+        sampleFrame.style.setProperty("--split", Math.max(0, value) + "%");
+        sampleFrame.querySelector(".sample-original").hidden = value < 0;
+        sampleFrame.querySelector("#sample-divider").hidden = value < 0;
+    }
+}
+
+function setSampleSplit(value) {
+    const changed = (sampleSplit < 0) !== (value < 0);
+    sampleSplit = value;
+    if (changed) {
+        sampleOriginal = false;
+        render();
+    }
+    updateDivider(value, true);
+}
+
+window.tvDivider = function (value) {
+    if (state?.screen !== "picture") return;
+    const changed = (state.split < 0) !== (value < 0);
+    state.split = value;
+    if (changed) render();
+    updateDivider(value, false);
+};
+
+function comparisonControls(container, actions, sample) {
+    const value = sample ? sampleSplit : state.split;
+    const enabled = value >= 0;
+    const change = (percent) => sample ? setSampleSplit(percent) : send("split", { value: percent });
+    const toggle = button("Compare filters", "split", "soft", () => {
+        pendingFocus = enabled ? "split" : "divider";
+        change(enabled ? -1 : 50);
+    });
+    toggle.setAttribute("aria-pressed", String(enabled));
+    actions.prepend(toggle);
+    if (!enabled) return;
+    const row = el("label", "comparison-range");
+    const range = el("input");
+    range.type = "range";
+    range.min = 0;
+    range.max = 100;
+    range.step = 1;
+    range.value = value;
+    range.dataset.key = "divider";
+    range.setAttribute("aria-label", "Original and filtered divider");
+    range.setAttribute("aria-valuetext", value + "% original, " + (100 - value) + "% filtered");
+    range.oninput = () => {
+        const percent = Number(range.value);
+        updateDivider(percent, sample);
+        change(percent);
+    };
+    row.append(el("span", "", "Original"), range, el("span", "", "Filtered"));
+    container.append(row);
+}
+
+const sampleHandle = document.querySelector("#sample-divider");
+function dragSample(event) {
+    const bounds = sampleFrame.getBoundingClientRect();
+    setSampleSplit(Math.max(0, Math.min(100, Math.round(100 * (event.clientX - bounds.left) / bounds.width))));
+}
+sampleHandle.onpointerdown = (event) => {
+    sampleHandle.setPointerCapture(event.pointerId);
+    dragSample(event);
+};
+sampleHandle.onpointermove = (event) => {
+    if (sampleHandle.hasPointerCapture(event.pointerId)) dragSample(event);
+};
+
 function sample() {
     const saved = state.values.pictureDetail,
         dirty = sampleTrial !== saved;
@@ -325,7 +406,7 @@ function sample() {
         el(
             "p",
             "desc",
-            sampleOriginal ? "Showing original" : dirty ? "Showing preview" : "Current picture",
+            sampleSplit >= 0 ? "Filter comparison" : sampleOriginal ? "Showing saved picture" : dirty ? "Showing preview" : "Current picture",
         ),
         el("h1", "", "Fine detail"),
     );
@@ -341,6 +422,7 @@ function sample() {
         dirty,
         sampleOriginal,
         () => {
+            sampleSplit = -1;
             sampleOriginal = !sampleOriginal;
             render();
         },
@@ -352,13 +434,16 @@ function sample() {
         () => leaveSample(true),
     );
     const back = button("Back to settings", "sample-back", "quiet", () => leaveSample(false));
-    dock.append(head, actions);
+    dock.append(head);
+    comparisonControls(dock, actions, true);
+    updateDivider(sampleSplit, true);
+    dock.append(actions);
     main.append(back, dock);
 }
 function pictureActions(dirty, original, compareFn, undoFn, keepFn) {
     const actions = el("div", "liveactions");
     const compare = button("", "compare", "soft", compareFn);
-    compare.append(icon("compare"), document.createTextNode(original ? "Show preview" : "Show original"));
+    compare.append(icon("compare"), document.createTextNode(original ? "Show preview" : "Show saved"));
     compare.setAttribute("aria-pressed", String(original));
     const undo = button("Undo", "undo", "quiet", undoFn),
         keep = button("Keep", "keep", "primary", keepFn);
@@ -667,7 +752,7 @@ function live() {
     const status = el(
         "p",
         "desc",
-        state.original && dirty ? "Showing original" : dirty ? "Showing preview" : "Current picture",
+        state.split >= 0 ? "Filter comparison" : state.original && dirty ? "Showing saved picture" : dirty ? "Showing preview" : "Current picture",
     );
     if (state.source?.width)
         status.textContent +=
@@ -814,6 +899,7 @@ function live() {
             actions.lastChild,
         );
     }
+    comparisonControls(main, actions, false);
     main.append(actions);
 }
 
@@ -922,7 +1008,7 @@ function render() {
     const sampling = state.screen === "home" && page === "sample";
     document.body.classList.toggle("home", state.screen === "home" && page === "home" && !editing);
     document.body.classList.toggle("sample", sampling);
-    if (!sampling && !sampleFrame.hidden) sampleFrame.querySelector("img").removeAttribute("src");
+    if (!sampling && !sampleFrame.hidden) useSampleSource("");
     sampleFrame.hidden = !sampling;
     document.body.classList.toggle("dialog", state.screen === "form");
     document.body.classList.toggle("live", state.screen === "picture");
@@ -986,7 +1072,7 @@ window.tvHidden = function () {
     if (page === "sample") {
         page = "settings";
         sampleFrame.hidden = true;
-        sampleFrame.querySelector("img").removeAttribute("src");
+        useSampleSource("");
     }
 };
 function goBack() {
@@ -1044,6 +1130,11 @@ window.tvNavigate = function (key) {
     const dir = key.slice(5),
         horizontal = dir === "Left" || dir === "Right",
         sign = dir === "Left" || dir === "Up" ? -1 : 1;
+    if (horizontal && cur?.dataset.key === "divider") {
+        cur.value = Math.max(0, Math.min(100, Number(cur.value) + sign * 5));
+        cur.dispatchEvent(new Event("input"));
+        return;
+    }
     const controls = [...document.querySelectorAll(focusable)].filter((x) => x.getClientRects().length);
     if (!controls.includes(cur)) {
         controls[0]?.focus();

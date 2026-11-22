@@ -15,6 +15,8 @@ public:
     ~FrameScheduler() override;
 
     void setRate(int fps);
+    void retainComparisonSource(bool enabled) { compare = enabled; }
+    static const AVFrame *comparisonSource(const AVFrame *image);
     int rate() const { return fps; }
     void reset();
     void submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery);
@@ -44,5 +46,6 @@ private:
     int fps = 0;
     quint64 generation = 0;
     bool busy = false;
+    bool compare = false;
     QString message;
 };

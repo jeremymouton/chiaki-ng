@@ -79,6 +79,10 @@ TvMenu::TvMenu(QmlMainWindow* window, QObject* root)
     d->view->load(d->html);
     connect(root, SIGNAL(tvFormChanged()), this, SLOT(refresh()));
     connect(root, SIGNAL(tvHomeAvailableChanged()), this, SLOT(refresh()));
+    connect(window, &QmlMainWindow::pictureSplitChanged, this, [this] {
+        if (d->ready && d->picture && d->visible)
+            d->view->evaluate(QStringLiteral("window.tvDivider(%1)").arg(d->window->pictureSplit()));
+    });
     connect(window, &QmlMainWindow::frameGenerationChanged, this, &TvMenu::refresh);
     connect(window, &QWindow::widthChanged, this, &TvMenu::layout);
     connect(window, &QWindow::heightChanged, this, &TvMenu::layout);
@@ -175,6 +179,7 @@ void TvMenu::applyPicture(bool original)
 
 void TvMenu::closePicture(bool keep)
 {
+    d->window->setPictureSplit(-1);
     if (keep)
         applyPicture(false);
     d->window->endPictureTrial(keep);
@@ -291,7 +296,7 @@ void TvMenu::sendState()
         { "values", values }, { "devices", d->devices }, { "discovery", backend->discoveryEnabled() },
         { "saved", d->saved }, { "trial", d->trial }, { "savedDetail", d->savedDetail },
         { "trialDetail", d->trialDetail }, { "savedMode", d->savedMode }, { "trialMode", d->trialMode },
-        { "original", d->original } };
+        { "split", d->window->pictureSplit() }, { "original", d->original } };
 #ifdef Q_OS_MACOS
     const auto motion = d->window->frameGenerationState();
     if (!motion.isEmpty()) state.insert("motion", motion);
@@ -369,6 +374,16 @@ void TvMenu::receive(const QJsonObject& m)
     }
 #endif
     if (d->picture) {
+        if (action == "split") {
+            const int value = m["value"].toInt(-2);
+            if (value < -1 || value > 100) return;
+            if (value >= 0 && d->original) {
+                applyPicture(false);
+                refresh();
+            }
+            d->window->setPictureSplit(value);
+            return;
+        }
         if (action == "height") {
             d->panelHeight = qBound(100, m["value"].toInt(240), 5000);
             layout();
@@ -418,9 +433,10 @@ void TvMenu::receive(const QJsonObject& m)
         } else if (action == "consoleHome") {
             if (backend->qmlSession() && backend->qmlSession()->GetConnected())
                 backend->sessionGoHome();
-        } else if (action == "compare")
+        } else if (action == "compare") {
+            d->window->setPictureSplit(-1);
             applyPicture(!d->original);
-        else if (action == "undo") {
+        } else if (action == "undo") {
             d->window->endPictureTrial(false);
             d->window->beginPictureTrial();
             d->customEdited = false;

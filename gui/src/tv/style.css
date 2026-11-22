@@ -645,6 +645,43 @@
     #sample-frame img:not([src]) {
         visibility: hidden;
     }
+    .comparison-range {
+        @apply flex items-center gap-3;
+        margin: 0.6rem 0;
+        font-size: 0.9rem;
+    }
+    .comparison-range input {
+        flex: 1;
+        min-width: 3rem;
+        height: 2.4rem;
+        accent-color: var(--color-accent);
+        cursor: ew-resize;
+    }
+    #sample-frame .sample-original {
+        position: absolute;
+        inset: 0;
+        filter: none;
+        clip-path: inset(0 calc(100% - var(--split)) 0 0);
+    }
+    #sample-divider {
+        position: absolute;
+        inset-block: 0;
+        left: clamp(0px, calc(var(--split) - 20px), calc(100% - 40px));
+        width: 40px;
+        cursor: ew-resize;
+        touch-action: none;
+    }
+    #sample-frame:has(#sample-divider:not([hidden]))::after {
+        content: "";
+        position: absolute;
+        inset-block: 0;
+        left: var(--split);
+        width: 2px;
+        background: #f5f5ff;
+        pointer-events: none;
+    }
+    .sample #content { pointer-events: none; }
+    .sample #content > * { pointer-events: auto; }
     #sample-frame img {
         height: 100%;
         width: 100%;

@@ -5,6 +5,27 @@
 namespace {
 // One source interval of look-ahead plus a small GPU and timer allowance.
 constexpr qint64 presentationDelayUs = 39500;
+char comparisonTag;
+
+void freeComparisonFrame(void *, uint8_t *data)
+{
+    auto *frame = reinterpret_cast<AVFrame *>(data);
+    av_frame_free(&frame);
+}
+
+void attachComparisonFrame(AVFrame *generated, const AVFrame *original)
+{
+    auto *copy = av_frame_clone(original);
+    if (!copy) return;
+    AVBufferRef *ref = av_buffer_create(reinterpret_cast<uint8_t *>(copy), sizeof(*copy),
+                                        freeComparisonFrame, &comparisonTag, AV_BUFFER_FLAG_READONLY);
+    if (!ref) {
+        av_frame_free(&copy);
+        return;
+    }
+    av_buffer_unref(&generated->opaque_ref);
+    generated->opaque_ref = ref;
+}
 }
 
 FrameScheduler::FrameScheduler(Present present)
@@ -15,6 +36,13 @@ FrameScheduler::FrameScheduler(Present present)
     timer.setTimerType(Qt::PreciseTimer);
     timer.setSingleShot(true);
     connect(&timer, &QTimer::timeout, this, &FrameScheduler::deliver);
+}
+
+const AVFrame *FrameScheduler::comparisonSource(const AVFrame *image)
+{
+    if (!image || !image->opaque_ref || av_buffer_get_opaque(image->opaque_ref) != &comparisonTag)
+        return nullptr;
+    return reinterpret_cast<const AVFrame *>(image->opaque_ref->data);
 }
 
 FrameScheduler::~FrameScheduler()
@@ -130,7 +158,7 @@ void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
             auto images = engine.interpolate(first, current, multiplier);
             QMetaObject::invokeMethod(
                 this,
-                [this, gen, start, delta, due, multiplier, images = std::move(images)] {
+                [this, first, gen, start, delta, due, multiplier, images = std::move(images)] {
                     busy = false;
                     if (gen != generation)
                         return;
@@ -152,8 +180,10 @@ void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
                         const double phase = double(i + 1) / multiplier;
                         const qint64 deadline = due - std::llround((1 - phase) * delta * 1.e6);
                         // Old jobs may complete after their source frame has already been shown.
-                        if (clock.nsecsElapsed() / 1000 - deadline < 1000000 / fps)
+                        if (clock.nsecsElapsed() / 1000 - deadline < 1000000 / fps) {
+                            if (compare) attachComparisonFrame(images[i].get(), first.get());
                             queue({ images[i], start + phase * delta, deadline, false });
+                        }
                     }
                     deliver();
                 },

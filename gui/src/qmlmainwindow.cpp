@@ -2634,6 +2634,7 @@ QmlMainWindow::~QmlMainWindow()
 #endif
 
     if (pl_gpu gpu = placeboGpu()) {
+        releaseOriginalPicture();
         pl_unmap_avframe(gpu, &direct_frame);
         if (quick_tex)
             pl_tex_destroy(gpu, &quick_tex);
@@ -2921,6 +2922,66 @@ void QmlMainWindow::endPictureTrial(bool keep)
 {
     settings->EndPictureTrial(keep);
     updatePlacebo();
+}
+
+void QmlMainWindow::setPictureSplit(int percent)
+{
+    const int value = qBound(-1, percent, 100);
+    if (picture_split.fetchAndStoreOrdered(value) == value) return;
+#ifdef Q_OS_MACOS
+    if (frame_generator) frame_generator->retainComparisonSource(value >= 0);
+#endif
+    emit pictureSplitChanged();
+    requestOverlayUpdate();
+}
+
+void QmlMainWindow::releaseOriginalPicture()
+{
+    pl_renderer_destroy(&original_renderer);
+    pl_tex_destroy(placeboGpu(), &original_picture);
+    for (auto &tex : original_planes) pl_tex_destroy(placeboGpu(), &tex);
+}
+
+bool QmlMainWindow::renderOriginalPicture(const pl_frame &source, const pl_frame &display, const QSize &size)
+{
+    const pl_gpu gpu = placeboGpu();
+    if (!original_renderer) original_renderer = pl_renderer_create(placebo_log, gpu);
+    if (!original_renderer) return false;
+
+    pl_tex_params texture{};
+    texture.w = size.width();
+    texture.h = size.height();
+    texture.renderable = texture.sampleable = true;
+    const auto caps = static_cast<pl_fmt_caps>(PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_SAMPLEABLE);
+    texture.format = pl_find_fmt(gpu, PL_FMT_FLOAT, 4, 16, 0, caps);
+    if (!texture.format) texture.format = pl_find_fmt(gpu, PL_FMT_UNORM, 4, 8, 0, caps);
+    if (!texture.format || !pl_tex_recreate(gpu, &original_picture, &texture)) return false;
+
+    pl_frame target{};
+    target.num_planes = 1;
+    target.planes[0].texture = original_picture;
+    target.planes[0].components = 4;
+    for (int i = 0; i < 4; ++i) target.planes[0].component_mapping[i] = i;
+    target.crop = display.crop;
+    target.repr = pl_color_repr_rgb;
+    target.color = display.color;
+
+    const pl_frame *original = &source;
+#ifdef Q_OS_MACOS
+    pl_frame mapped{};
+    if (const AVFrame *decoded = FrameScheduler::comparisonSource(pl_get_mapped_avframe(&source))) {
+        pl_avframe_params map{};
+        map.frame = decoded;
+        map.tex = original_planes.data();
+        if (!pl_map_avframe_ex(gpu, &mapped, &map)) return false;
+        original = &mapped;
+    }
+#endif
+    const bool ok = pl_render_image(original_renderer, original, &target, &pl_render_fast_params);
+#ifdef Q_OS_MACOS
+    if (original == &mapped) pl_unmap_avframe(gpu, &mapped);
+#endif
+    return ok;
 }
 
 void QmlMainWindow::setPictureDetail(int strength)
@@ -5305,6 +5366,7 @@ renderer_backend_ready:
 #ifdef Q_OS_MACOS
         if (frame_generator) frame_generator->reset();
 #endif
+        setPictureSplit(-1);
         const bool preserve_startup_warmup = s && startup_warmup_preserve_next_session_change;
         startup_warmup_preserve_next_session_change = false;
         session = s;
@@ -7609,6 +7671,8 @@ void QmlMainWindow::render()
                                 render_schedule_state.second);
         }
     }
+    const int split = pictureSplit();
+    if (split < 0 && original_renderer) releaseOriginalPicture();
     if (frame_mix.num_frames == 0) {
         if (kept_frame_enqueued) {
             close_started_frame(false);
@@ -7771,6 +7835,28 @@ void QmlMainWindow::render()
         logLatencyStats("render_prep", render_call_begin_us - render_entry_us_local);
     if (render_call_begin_us >= render_setup_begin_us)
         logRenderSetupStats(render_call_begin_us, render_call_begin_us - render_setup_begin_us);
+    pl_overlay comparisonOverlays[2]{};
+    pl_overlay_part originalPart{};
+    if (split > 0 && hint_frame) {
+        if (renderOriginalPicture(*hint_frame, target_frame, swapchain_size)) {
+            const float edge = std::round(swapchain_size.width() * split / 100.0);
+            originalPart.src = originalPart.dst = {0, 0, edge, float(swapchain_size.height())};
+            auto &original = comparisonOverlays[0];
+            original.tex = original_picture;
+            original.coords = PL_OVERLAY_COORDS_DST_FRAME;
+            original.repr = pl_color_repr_rgb;
+            original.repr.alpha = PL_ALPHA_NONE;
+            original.color = target_frame.color;
+            original.parts = &originalPart;
+            original.num_parts = 1;
+            comparisonOverlays[1] = overlay;
+            target_frame.overlays = comparisonOverlays;
+            target_frame.num_overlays = 2;
+        } else {
+            QMetaObject::invokeMethod(this, [this] { setPictureSplit(-1); }, Qt::QueuedConnection);
+            qCWarning(chiakiGui) << "Unable to render the original picture for comparison";
+        }
+    }
     if (!(bypass_frame_queue
         ? pl_render_image(placebo_renderer, &direct_render_frame, &target_frame, &params)
         : pl_render_image_mix(placebo_renderer, &frame_mix, &target_frame, &params)))
