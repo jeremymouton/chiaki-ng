@@ -5657,7 +5657,14 @@ renderer_backend_ready:
         quick_render->initialize();
         doneOpenGLContextCurrent();
     } else {
+#if defined(Q_OS_WIN) && defined(CHIAKI_HAVE_TV_MENU)
+        // Qt WebEngine draws nothing through Qt Quick's Vulkan backend on Windows (QTBUG-139335).
+        // Once this window holds its Vulkan QRhi, the TV menu's web view can use Direct3D 11 instead.
+        QMetaObject::invokeMethod(quick_render, &QQuickRenderControl::initialize, Qt::BlockingQueuedConnection);
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
+#else
         QMetaObject::invokeMethod(quick_render, &QQuickRenderControl::initialize);
+#endif
     }
 
     QTimer *dropped_frames_timer = new QTimer(this);

@@ -2,7 +2,7 @@
 
 CMake bundles the HTML, JavaScript, setting definitions and compiled Tailwind CSS in the executable. To regenerate the stylesheet after changing the sources, run `npm ci` and `npm run build` in this directory. Commit the updated `build.css` with its sources.
 
-The macOS host uses system WebKit. Desktop builds with Qt WebEngine Widgets and WebChannel use a child WebEngine view. Builds without a web host use Qt Quick Basic controls. Every host shares Chiaki’s console, input and streaming backends.
+The macOS host uses system WebKit. Desktop builds with Qt WebEngine Widgets and WebChannel use a child WebEngine view. On Windows with the Vulkan renderer, the view and the Live picture button are owned windows that follow the main window, because the Vulkan swapchain covers child windows; the view renders with Direct3D 11. Builds without a web host use Qt Quick Basic controls. Every host shares Chiaki’s console, input and streaming backends.
 
 The compact launcher focuses the selected console’s connection action. Four shortcuts open Stream, Picture, Sound and Controls beneath it. Settings opens a horizontal category menu. Picture includes a local, silent sample for trying fine detail before connecting. The sample uses an image filter, and reduced-motion users see a still frame. Asset credits and the font license are in `assets/`.
 
