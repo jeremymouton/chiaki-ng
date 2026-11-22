@@ -192,3 +192,70 @@ kernel void synthesize(texture2d<float, access::sample> a [[texture(0)]],
         color = round(color / phase.quantum) * phase.quantum;
     out.write(color, gid);
 }
+
+// One 8×8 group samples the whole image. A camera translation needs support across
+// the frame before it can move an intact source image.
+kernel void cameraMotion(texture2d<float, access::sample> a [[texture(0)]],
+                         texture2d<float, access::sample> b [[texture(1)]],
+                         device float4 &result [[buffer(0)]], constant float &scale [[buffer(1)]],
+                         constant uint &blend [[buffer(2)]], uint lane [[thread_index_in_threadgroup]])
+{
+    threadgroup float4 samples[64];
+    threadgroup uint votes[64];
+    float2 size(a.get_width(), a.get_height());
+    float2 uv = (float2(lane % 8, lane / 8) + 0.5f) / 8;
+    float3 flow = 0;
+    if (!blend) {
+        flow = searchMotion(a, b, uv * size, size, scale, 8);
+        if (flow.z > 0.035f || max(abs(flow.x), abs(flow.y)) >= 14) {
+            float3 wide = searchMotion(a, b, uv * size, size, scale, 32);
+            if (wide.z + 0.004f < flow.z)
+                flow = wide;
+        }
+    }
+    float difference = abs(a.sample(linearSampler, uv, level(4)).r - b.sample(linearSampler, uv, level(4)).r) * scale;
+    samples[lane] = float4(flow, difference);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    uint support = 0;
+    if (!blend && flow.z < 0.045f) {
+        for (uint j = 0; j < 64; ++j)
+            support += samples[j].z < 0.045f && distance(flow.xy, samples[j].xy) <= 1.0f;
+    }
+    votes[lane] = support;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (lane == 0) {
+        uint winner = 0;
+        float change = 0;
+        for (uint j = 0; j < 64; ++j) {
+            if (votes[j] > votes[winner]) winner = j;
+            change += samples[j].w;
+        }
+        bool cut = change / 64 > 0.20f && votes[winner] < 32;
+        float2 pan = votes[winner] >= 32 ? samples[winner].xy : float2(0);
+        result = float4(pan, blend && !cut ? 1.0f : 0.0f, 0);
+    }
+}
+
+kernel void synthesizeWholeFrame(texture2d<float, access::sample> a [[texture(0)]],
+                                 texture2d<float, access::sample> b [[texture(1)]],
+                                 texture2d<float, access::write> out [[texture(4)]],
+                                 constant Phase &phase [[buffer(0)]], constant float2 &size [[buffer(1)]],
+                                 constant float4 &motion [[buffer(2)]], uint2 gid [[thread_position_in_grid]])
+{
+    if (gid.x >= out.get_width() || gid.y >= out.get_height()) return;
+    float2 uv = (float2(gid) + 0.5f) / float2(out.get_width(), out.get_height());
+    float4 color;
+    if (motion.z > 0) {
+        color = mix(a.sample(nearestSampler, uv), b.sample(nearestSampler, uv), phase.t);
+    } else {
+        float2 delta = motion.xy / size;
+        float2 fromA = uv - phase.t * delta;
+        float2 fromB = uv + (1 - phase.t) * delta;
+        bool useA = phase.t < 0.5f;
+        if (any(fromA < 0) || any(fromA > 1)) useA = false;
+        else if (any(fromB < 0) || any(fromB > 1)) useA = true;
+        color = useA ? samplePicture(a, fromA, size) : samplePicture(b, fromB, size);
+    }
+    if (phase.quantum > 0) color = round(color / phase.quantum) * phase.quantum;
+    out.write(color, gid);
+}

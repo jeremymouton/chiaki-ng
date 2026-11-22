@@ -89,6 +89,54 @@ VideoFrameRef texturedScene(double phase)
     return image;
 }
 
+bool checkWholeFrameMethods(MetalFrames &engine)
+{
+    const auto a = picture(0), b = picture(12), middle = picture(6);
+    const auto pan = engine.interpolate(a, b, 2, FrameGenerationMethod::CameraPan);
+    if (pan.size() != 1 || lumaError(pan.front(), middle) >= .2 * lumaError(a, middle))
+        return false;
+
+    // A small moving sign on a static, detailed background. Its thin upright
+    // strokes and the adjacent sloping edge must stay attached to the sign.
+    auto sign = [](int dx) {
+        auto frame = picture(0);
+        for (int y = 62; y < 104; ++y) {
+            auto *row = reinterpret_cast<uint16_t *>(frame->data[0] + y * frame->linesize[0]);
+            int x0 = 100 + dx + (y - 62) / 4;
+            for (int x = x0; x < x0 + 66; ++x) {
+                int u = x - x0;
+                bool letter = u > 8 && u < 58 && y > 73 && y < 91 &&
+                    (u % 10 < 2 || y == 74 || (y == 83 && u % 10 < 6));
+                row[x] = (letter ? 900 : 85) << 6;
+            }
+        }
+        return frame;
+    };
+    const auto first = sign(0), last = sign(19);
+    const auto protectedSign = engine.interpolate(first, last, 4, FrameGenerationMethod::CameraPan);
+    if (protectedSign.size() != 3) return false;
+    for (int k = 0; k < 3; ++k) {
+        if (protectedSign[k] != (k == 0 ? first : last))
+            return false;
+    }
+
+    const auto dark = picture(0, 400), light = picture(0, 480), cut = picture(0, 900);
+    const auto blend = engine.interpolate(dark, light, 4, FrameGenerationMethod::Blend);
+    if (blend.size() != 3) return false;
+    for (int k = 1; k <= 3; ++k) {
+        const auto *pixel = reinterpret_cast<const uint16_t *>(blend[k-1]->data[0]);
+        if (std::abs(int(pixel[0]) - ((400 + 20*k) << 6)) > 64 || (pixel[0] & 63))
+            return false;
+    }
+    for (auto method : {FrameGenerationMethod::CameraPan, FrameGenerationMethod::Blend}) {
+        const auto frames = engine.interpolate(dark, cut, 4, method);
+        if (frames.size() != 3 || lumaError(frames[0], dark) != 0 || lumaError(frames[1], cut) != 0
+            || lumaError(frames[2], cut) != 0)
+            return false;
+    }
+    return true;
+}
+
 bool checkMovingDetail(MetalFrames &engine)
 {
     auto first = texturedScene(0), last = texturedScene(1);
@@ -166,6 +214,10 @@ int main()
                 if (row[x] & 63)
                     return 1;
         }
+    }
+    if (!checkWholeFrameMethods(engine)) {
+        std::fprintf(stderr, "Incorrect camera pan, lettering or blend reconstruction\n");
+        return 1;
     }
     if (!checkMovingDetail(engine))
         return 1;

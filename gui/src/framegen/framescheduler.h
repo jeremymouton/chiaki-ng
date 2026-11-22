@@ -14,7 +14,7 @@ public:
     explicit FrameScheduler(Present present);
     ~FrameScheduler() override;
 
-    void setRate(int fps);
+    void setRate(int fps, FrameGenerationMethod method = FrameGenerationMethod::Motion);
     void retainComparisonSource(bool enabled) { compare = enabled; }
     static const AVFrame *comparisonSource(const AVFrame *image);
     quint64 generatedFrames() const { return generated_frames; }
@@ -44,6 +44,7 @@ private:
     double previousPts = 0, originPts = 0, lastPts = -1;
     qint64 originUs = 0;
     qint64 retryAfterUs = 0;
+    FrameGenerationMethod method = FrameGenerationMethod::Motion;
     int fps = 0;
     quint64 generation = 0;
     quint64 generated_frames = 0;

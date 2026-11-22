@@ -71,11 +71,12 @@ void FrameScheduler::reset()
     setStatus({});
 }
 
-void FrameScheduler::setRate(int value)
+void FrameScheduler::setRate(int value, FrameGenerationMethod newMethod)
 {
-    if (fps == value)
+    if (fps == value && method == newMethod)
         return;
     fps = value;
+    method = newMethod;
     reset();
 }
 
@@ -155,11 +156,11 @@ void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
     if (!busy) {
         busy = true;
         const double start = previousPts;
-        worker.start([this, first = previous, current, gen = generation, start, delta, due, multiplier] {
-            auto images = engine.interpolate(first, current, multiplier);
+        worker.start([this, first = previous, current, gen = generation, start, delta, due, multiplier, method = method] {
+            auto images = engine.interpolate(first, current, multiplier, method);
             QMetaObject::invokeMethod(
                 this,
-                [this, first, gen, start, delta, due, multiplier, images = std::move(images)] {
+                [this, first, current, gen, start, delta, due, multiplier, images = std::move(images)] {
                     busy = false;
                     if (gen != generation)
                         return;
@@ -178,6 +179,7 @@ void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
                     if (!message.isEmpty())
                         setStatus({});
                     for (size_t i = 0; i < images.size(); ++i) {
+                        if (images[i] == first || images[i] == current) continue;
                         const double phase = double(i + 1) / multiplier;
                         const qint64 deadline = due - std::llround((1 - phase) * delta * 1.e6);
                         // Old jobs may complete after their source frame has already been shown.

@@ -49,6 +49,8 @@ struct TvMenu::Impl {
     bool suspended = false;
     int savedMotion = 0;
     int trialMotion = 0;
+    int savedMethod = 0;
+    int trialMethod = 0;
     bool suspendedOriginal = false;
     QString directionalHint;
     QString shortcutInput;
@@ -180,7 +182,9 @@ bool TvMenu::toggle()
         d->savedZoom = d->trialZoom = d->window->zoomFactor();
         d->window->beginPictureTrial();
 #ifdef Q_OS_MACOS
-        d->savedMotion = d->trialMotion = d->window->frameGenerationState().value("target").toInt();
+        const auto motion = d->window->frameGenerationState();
+        d->savedMotion = d->trialMotion = motion.value("target").toInt();
+        d->savedMethod = d->trialMethod = motion.value("method").toInt();
 #endif
         d->picture = true;
         d->window->grabInput();
@@ -258,7 +262,7 @@ void TvMenu::layout()
         const int x = d->side ? size.width() - width - margin : (size.width() - width) / 2;
         panel = QRect(x, size.height() - margin - height, width, height);
     }
-    d->view->layout(panel, QRect(size.width() - 116, 12, 104, 32));
+    d->view->layout(panel, QRect(size.width() - 168, 12, 156, 32));
 }
 
 void TvMenu::refresh()
@@ -334,6 +338,7 @@ void TvMenu::sendState()
         { "output", QJsonObject { { "width", output.width() }, { "height", output.height() } } },
         { "customEdited", d->customEdited }, { "trialZoom", d->trialZoom }, { "savedZoom", d->savedZoom },
         { "connected", session && session->GetConnected() },
+        { "pictureShortcut", QKeySequence(Qt::CTRL | Qt::Key_O).toString(QKeySequence::NativeText) },
         { "menuShortcut",
             prefs->streamMenuEnabled() && !backend->qmlControllers().isEmpty()
                 ? prefs->stringForStreamMenuShortcut()
@@ -347,7 +352,7 @@ void TvMenu::sendState()
         { "values", values }, { "devices", d->devices }, { "discovery", backend->discoveryEnabled() },
         { "saved", d->saved }, { "trial", d->trial }, { "savedDetail", d->savedDetail },
         { "trialDetail", d->trialDetail }, { "savedMode", d->savedMode }, { "trialMode", d->trialMode },
-        { "motionEdited", d->trialMotion != d->savedMotion }, { "lens", d->window->pictureLensMode() },
+        { "motionEdited", d->trialMotion != d->savedMotion || d->trialMethod != d->savedMethod }, { "lens", d->window->pictureLensMode() },
         { "split", d->window->pictureSplit() }, { "original", d->original } };
 #ifdef Q_OS_MACOS
     const auto motion = d->window->frameGenerationState();
@@ -420,11 +425,17 @@ void TvMenu::receive(const QJsonObject& m)
         return;
     }
 #ifdef Q_OS_MACOS
-    if (action == "frameGeneration") {
+    if (action == "frameGeneration" || action == "frameMethod") {
         if (d->picture) applyPicture(false);
-        d->window->setFrameGenerationTarget(m["value"].toInt(-1));
+        const int value = m["value"].toInt(-1);
+        if (action == "frameMethod")
+            d->window->setFrameGenerationMethod(value);
+        else
+            d->window->setFrameGenerationTarget(value);
         if (d->picture) {
-            d->trialMotion = d->window->frameGenerationState().value("target").toInt();
+            const auto motion = d->window->frameGenerationState();
+            d->trialMotion = motion.value("target").toInt();
+            d->trialMethod = motion.value("method").toInt();
             refresh();
         }
         return;
@@ -513,6 +524,7 @@ void TvMenu::receive(const QJsonObject& m)
             d->window->beginPictureTrial();
             d->customEdited = false;
             d->trialMotion = d->savedMotion;
+            d->trialMethod = d->savedMethod;
             d->trialZoom = d->savedZoom;
             d->trialDetail = d->savedDetail;
             d->trial = d->saved;

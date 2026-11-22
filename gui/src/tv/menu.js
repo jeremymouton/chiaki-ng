@@ -762,6 +762,11 @@ function advancedAvailable(key, rule) {
         (!rule.requires || Object.entries(rule.requires).every(([k, v]) => state.values[k] === v))
     );
 }
+function cycleMotion(step) {
+    const { method, methods } = state.motion;
+    send("frameMethod", { value: (method + step + methods.length) % methods.length });
+}
+
 function motionChoices() {
     const motion = state.motion;
     const panel = el("div", "motionChoices");
@@ -775,10 +780,17 @@ function motionChoices() {
         b.setAttribute("aria-pressed", String(motion.target === value));
         choices.append(b);
     }
+    const method = button("Method · " + motion.methods[motion.method] + "  ↻", "motion-method", "soft", () => cycleMotion(1));
+    method.setAttribute("aria-label", "Frame generation method: " + motion.methods[motion.method] + ". Activate for next method.");
+    const notes = [
+        "Moves objects independently. Fine edges can warp.",
+        "Moves the whole frame with the camera. Independent movement keeps its source cadence.",
+        "Blends adjacent frames. Fast movement can leave a double image.",
+    ];
     const status = motion.status || (motion.target
         ? motion.rate ? "Output target " + motion.rate + " fps" : "Using source frames"
         : "Off");
-    panel.append(choices, el("p", "desc liveNote", status + " · Display " + motion.display + " Hz"),
+    panel.append(choices, method, el("p", "desc", notes[motion.method]), el("p", "desc liveNote", status + " · Display " + motion.display + " Hz"),
         el("p", "desc", "Smooths 30 fps games. Adds about 40 ms of video delay."));
     return panel;
 }
@@ -1025,9 +1037,8 @@ function render() {
     document
         .querySelector("#settings-nav")
         .setAttribute("aria-current", page === "settings" ? "page" : "false");
-    document.querySelector("#foot span").textContent = state.menuShortcut
-        ? "In stream · " + state.menuShortcut + " opens Picture"
-        : "In stream · Move to the upper-right corner for Picture";
+    const shortcuts = [state.pictureShortcut, state.menuShortcut].filter(Boolean);
+    document.querySelector("#foot span").textContent = "Live picture · " + shortcuts.join(" or ");
     main.replaceChildren();
     if (state.screen === "form") formPage();
     else if (state.screen === "picture") live();
@@ -1158,6 +1169,10 @@ window.tvNavigate = function (key, input = "directional") {
     const dir = key.slice(5),
         horizontal = dir === "Left" || dir === "Right",
         sign = dir === "Left" || dir === "Up" ? -1 : 1;
+    if (horizontal && cur?.dataset.key === "motion-method") {
+        cycleMotion(sign);
+        return;
+    }
     if (horizontal && cur?.dataset.key === "divider") {
         cur.value = Math.max(0, Math.min(100, Number(cur.value) + sign * 5));
         cur.dispatchEvent(new Event("input"));

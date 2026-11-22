@@ -5,8 +5,7 @@
 #include "qmlmainwindow.h"
 #include <QJsonDocument>
 
-// The hot corner occupies a small area of the streaming window and reveals its
-// control on approach. All other pointer events keep their native game routing.
+// Keep the shortcut visible without taking keyboard focus from the stream.
 @interface ChiakiPictureButton : NSButton
 @property (nonatomic, strong) NSTrackingArea* hoverArea;
 @end
@@ -30,7 +29,7 @@
 }
 - (void)mouseExited:(NSEvent*)event
 {
-    self.alphaValue = 0.02;
+    self.alphaValue = 0.8;
 }
 @end
 
@@ -95,12 +94,12 @@ public:
         view.navigationDelegate = handler;
         view.hidden = YES;
         [parent addSubview:view];
-        corner = [ChiakiPictureButton buttonWithTitle:NSLocalizedString(@"Picture…", nil)
+        corner = [ChiakiPictureButton buttonWithTitle:NSLocalizedString(@"Live picture  ⌘O", nil)
                                                target:handler
                                                action:@selector(openPicture:)];
         corner.bezelStyle = NSBezelStyleRounded;
-        corner.toolTip = NSLocalizedString(@"Open live picture settings", nil);
-        corner.alphaValue = 0.02;
+        corner.toolTip = NSLocalizedString(@"Open live picture settings (Command-O)", nil);
+        corner.alphaValue = 0.8;
         corner.hidden = YES;
         [parent addSubview:corner];
 
@@ -111,7 +110,7 @@ public:
         menu.autoenablesItems = NO;
         pictureItem = [menu addItemWithTitle:NSLocalizedString(@"Live picture…", nil)
                                       action:@selector(openPicture:)
-                               keyEquivalent:@""];
+                               keyEquivalent:@"o"];
         pictureItem.target = handler;
         pictureItem.enabled = NO;
         streamMenu.submenu = menu;

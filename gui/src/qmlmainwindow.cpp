@@ -1,4 +1,5 @@
 #include "qmlmainwindow.h"
+#include <QJsonArray>
 #ifdef Q_OS_MACOS
 #include "framegen/framescheduler.h"
 #endif
@@ -140,13 +141,21 @@ public:
         renderRate = new QLabel(panel);
         renderRate->setObjectName(QStringLiteral("renderRate"));
         videoRates = new QLabel(panel);
+        picture = new QLabel(panel);
         network = new QLabel(panel);
         queue = new QLabel(panel);
         drops = new QLabel(panel);
-        for (auto *label : {renderRate, videoRates, network, queue, drops})
+        for (auto *label : {renderRate, videoRates, picture, network, queue, drops})
             lines->addWidget(label);
         layout->addWidget(panel);
 
+        connect(owner, &QmlMainWindow::pictureStatsSampled, this, [this](const QString &text) {
+            if (enabled && this->backend->qmlSession()) {
+                picture->setText(text);
+                picture->show();
+                syncGeometry();
+            }
+        }, Qt::QueuedConnection);
         sampleTimer.setInterval(1000);
         connect(&sampleTimer, &QTimer::timeout, this, &StatsOverlayWidget::sample);
         connect(backend, &QmlBackend::sessionChanged, this, [this] { updateVisibility(); });
@@ -170,12 +179,14 @@ private:
     void updateVisibility()
     {
         sampleTimer.stop();
+        picture->hide();
         if (!enabled || !backend || !backend->qmlSession()) {
             hide();
             return;
         }
         baseline = owner->streamFrameCounts();
         elapsed.start();
+        owner->requestPictureStats();
         renderRate->setText(tr("— video FPS"));
         videoRates->setText(tr("Measuring stream…"));
         updateNetwork();
@@ -204,6 +215,7 @@ private:
 
     void sample()
     {
+        owner->requestPictureStats();
         const auto current = owner->streamFrameCounts();
         const qint64 ms = elapsed.restart();
         if (ms <= 0) return;
@@ -212,6 +224,11 @@ private:
         QString input = tr("Stream %1 fps").arg(rate(current.decoded - baseline.decoded));
 #ifdef Q_OS_MACOS
         input += tr("  ·  Generated %1 fps").arg(rate(current.generated - baseline.generated));
+        const auto motion = owner->frameGenerationState();
+        if (motion.value("target").toInt()) {
+            const auto methods = motion.value("methods").toArray();
+            input += QStringLiteral(" · ") + methods.at(motion.value("method").toInt()).toString();
+        }
 #endif
         videoRates->setText(input);
         baseline = current;
@@ -225,7 +242,7 @@ private:
     QElapsedTimer elapsed;
     StreamFrameCounts baseline;
     bool enabled = false;
-    QLabel *renderRate, *videoRates, *network, *queue, *drops;
+    QLabel *renderRate, *videoRates, *picture, *network, *queue, *drops;
 };
 
 class DeferredPresentPacerThread final : public QThread
@@ -3243,7 +3260,7 @@ void QmlMainWindow::refreshFrameGeneration()
     display_hz = MetalFrames::displayHz(screen(), reinterpret_cast<void *>(winId()));
     const int limit = std::min(settings->GetFrameGenerationTarget(), (display_hz + 1) / 30 * 30);
     const int rate = limit >= 60 ? limit : 0;
-    frame_generator->setRate(rate);
+    frame_generator->setRate(rate, settings->GetFrameGenerationMethod());
     generation_rate.storeRelease(rate);
     emit frameGenerationChanged();
 }
@@ -3251,8 +3268,16 @@ void QmlMainWindow::refreshFrameGeneration()
 QJsonObject QmlMainWindow::frameGenerationState() const
 {
     if (!frame_generator) return {};
-    return {{"target", settings->GetFrameGenerationTarget()}, {"display", display_hz},
+    return {{"target", settings->GetFrameGenerationTarget()}, {"method", int(settings->GetFrameGenerationMethod())}, {"display", display_hz},
+            {"methods", QJsonArray{tr("Local motion"), tr("Camera pan"), tr("Frame blend")}},
             {"rate", frame_generator->rate()}, {"status", frame_generator->status()}};
+}
+
+void QmlMainWindow::setFrameGenerationMethod(int value)
+{
+    if (!frame_generator || !validFrameGenerationMethod(value)) return;
+    settings->SetFrameGenerationMethod(FrameGenerationMethod(value));
+    refreshFrameGeneration();
 }
 
 void QmlMainWindow::setFrameGenerationTarget(int fps)
@@ -7976,6 +8001,33 @@ void QmlMainWindow::render()
             logLatencyStats("render_image", render_after_us - render_call_begin_us);
             if (render_entry_us_local > 0 && render_after_us >= render_entry_us_local)
                 logLatencyStats("render_work", render_after_us - render_entry_us_local);
+        }
+    }
+    if (hint_frame && picture_stats_requested.fetchAndStoreAcquire(0)) {
+        const QSize source(qRound(fabsf(pl_rect_w(hint_frame->crop))), qRound(fabsf(pl_rect_h(hint_frame->crop))));
+        const QSize picture(qRound(fabsf(pl_rect_w(target_frame.crop))), qRound(fabsf(pl_rect_h(target_frame.crop))));
+        if (!source.isEmpty() && !picture.isEmpty()) {
+            const double sx = double(picture.width()) / source.width();
+            const double sy = double(picture.height()) / source.height();
+            QString scaling = tr("Native · 1:1");
+            if (picture != source) {
+                const bool up = sx > 1 || sy > 1;
+                const auto *filter = up ? params.upscaler : params.downscaler;
+                QString name;
+                if (fsrcnnx_hook && fsrcnnx_hook == fsr_hook) name = QStringLiteral("FSR");
+                else if (fsrcnnx_hook == fsrcnnx_hook_8 && fsrcnnx_hook) name = QStringLiteral("FSRCNNX 8");
+                else if (fsrcnnx_hook) name = QStringLiteral("FSRCNNX 16");
+                else if (filter && filter->description) name = QString::fromUtf8(filter->description);
+                else if (filter && filter->name) name = QString::fromUtf8(filter->name);
+                else name = tr("GPU sampling");
+                const QString factors = QString::number(sx, 'f', 2) + QStringLiteral("×");
+                if (std::abs(sx - sy) > 0.002)
+                    scaling = tr("Scale %1 / %2× · %3").arg(factors, QString::number(sy, 'f', 2), name);
+                else
+                    scaling = (up ? tr("Upscale %1 · %2") : tr("Downscale %1 · %2")).arg(factors, name);
+            }
+            emit pictureStatsSampled(tr("%1×%2 → %3×%4\n%5").arg(source.width()).arg(source.height())
+                                         .arg(picture.width()).arg(picture.height()).arg(scaling));
         }
     }
     // Repainting the menu or the comparison divider can render the same image again.

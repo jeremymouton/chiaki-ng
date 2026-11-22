@@ -6,6 +6,7 @@
 #include <chiaki/session.h>
 
 #include "host.h"
+#include "framegenerationmethod.h"
 
 #include <QSettings>
 #include <QMutex>
@@ -384,6 +385,8 @@ class Settings : public QObject
 		uint GetCustomResolutionHeight() const;
 		void SetCustomResolutionHeight(uint length);
 
+		FrameGenerationMethod GetFrameGenerationMethod() const;
+		void SetFrameGenerationMethod(FrameGenerationMethod method);
 		int GetFrameGenerationTarget() const;
 		void SetFrameGenerationTarget(int fps);
 		int GetPictureDetail() const;

@@ -4,6 +4,7 @@
 
 #include <QFile>
 #include <QJsonDocument>
+#include <QKeySequence>
 #include <QPainterPath>
 #include <QPushButton>
 #include <QWebChannel>
@@ -89,9 +90,10 @@ public:
             page, &QWebEnginePage::renderProcessTerminated, owner, [owner] { owner->webProcessEnded(); },
             Qt::QueuedConnection);
         QObject::connect(&corner, &QPushButton::clicked, window, &QmlMainWindow::togglePictureMenu);
-        corner.setText(QObject::tr("Picture…"));
+        const QString shortcut = QKeySequence(Qt::CTRL | Qt::Key_O).toString(QKeySequence::NativeText);
+        corner.setText(QObject::tr("Live picture  %1").arg(shortcut));
         corner.setAccessibleName(QObject::tr("Open live picture settings"));
-        corner.setToolTip(corner.accessibleName());
+        corner.setToolTip(QObject::tr("Open live picture settings (%1)").arg(shortcut));
         corner.setStyleSheet("QPushButton { background: #1a1b29; color: #f6f6fc; border: 1px solid #45475b; "
                              "border-radius: 5px; } "
                              "QPushButton:hover { background: #e9eaff; color: #151526; }");

@@ -193,7 +193,7 @@ if(CHIAKI_ENABLE_TESTS)
     if(APPLE)
         add_executable(chiaki-frame-generation-test tests/framegeneration.cpp
             src/framegen/metalframes.mm src/framegen/framegen.qrc)
-        target_include_directories(chiaki-frame-generation-test PRIVATE src/framegen)
+        target_include_directories(chiaki-frame-generation-test PRIVATE include src/framegen)
         target_link_libraries(chiaki-frame-generation-test PRIVATE Qt::Gui FFMPEG::avutil
             "-framework AppKit" "-framework CoreGraphics" "-framework Metal")
         add_test(NAME frame-generation COMMAND chiaki-frame-generation-test)

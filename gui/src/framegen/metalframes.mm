@@ -50,6 +50,7 @@ struct MetalFrames::Impl {
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
     id<MTLComputePipelineState> estimate = nil, refine = nil, synthesize = nil;
+    id<MTLComputePipelineState> camera = nil, wholeFrame = nil;
     bool attempted = false;
 
     bool prepare()
@@ -71,6 +72,8 @@ struct MetalFrames::Impl {
                                                            error:&error];
             synthesize = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"synthesize"]
                                                                error:&error];
+            camera = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"cameraMotion"] error:&error];
+            wholeFrame = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"synthesizeWholeFrame"] error:&error];
             queue = [device newCommandQueue];
         }
         if (error)
@@ -102,6 +105,46 @@ struct MetalFrames::Impl {
         [blit endEncoding];
         return true;
     }
+    bool motionFields(id<MTLCommandBuffer> cmd, const Layout &layout, int width, int height,
+                      const Textures &a, const Textures &b, std::array<id<MTLTexture>, 2> &motion)
+    {
+        int cols = (width + 15) / 16, rows = (height + 15) / 16;
+        auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
+                                                                       width:cols
+                                                                      height:rows
+                                                                   mipmapped:NO];
+        desc.usage = MTLTextureUsageShaderWrite | MTLTextureUsageShaderRead;
+        desc.storageMode = MTLStorageModePrivate;
+        for (int n = 0; n < 2; n++) {
+            motion[n] = [device newTextureWithDescriptor:desc];
+            if (!motion[n])
+                return false;
+            auto enc = [cmd computeCommandEncoder];
+            [enc setTexture:n ? b[0] : a[0] atIndex:0];
+            [enc setTexture:n ? a[0] : b[0] atIndex:1];
+            [enc setTexture:motion[n] atIndex:2];
+            [enc setBytes:&layout.lumaScale length:sizeof(float) atIndex:0];
+            run(enc, estimate, cols, rows);
+        }
+        const int fineCols = (width + 3) / 4, fineRows = (height + 3) / 4;
+        desc.width = fineCols;
+        desc.height = fineRows;
+        for (int n = 0; n < 2; ++n) {
+            auto refined = [device newTextureWithDescriptor:desc];
+            if (!refined)
+                return false;
+            auto enc = [cmd computeCommandEncoder];
+            [enc setTexture:n ? b[0] : a[0] atIndex:0];
+            [enc setTexture:n ? a[0] : b[0] atIndex:1];
+            [enc setTexture:motion[n] atIndex:2];
+            [enc setTexture:refined atIndex:3];
+            [enc setBytes:&layout.lumaScale length:sizeof(float) atIndex:0];
+            run(enc, refine, fineCols, fineRows);
+            motion[n] = refined;
+        }
+        return true;
+    }
+
     VideoFrameRef output(const AVFrame* source, const Layout& layout, Textures& textures)
     {
         auto frame = ownVideoFrame(av_frame_alloc());
@@ -183,53 +226,37 @@ int MetalFrames::displayHz(QScreen* qtScreen, void* windowView)
     return 60;
 }
 std::vector<VideoFrameRef> MetalFrames::interpolate(
-    const VideoFrameRef& previous, const VideoFrameRef& current, int multiplier)
+    const VideoFrameRef& previous, const VideoFrameRef& current, int multiplier, FrameGenerationMethod method)
 {
     @autoreleasepool {
         std::vector<VideoFrameRef> result;
         if (!accepts(previous.get()) || !accepts(current.get()) || previous->width != current->width
             || previous->height != current->height || previous->format != current->format || multiplier < 2
-            || multiplier > 8 || !d->prepare())
+            || multiplier > 8 || !validFrameGenerationMethod(int(method)) || !d->prepare())
             return {};
         Layout layout(current.get());
         Textures a {}, b {};
         auto cmd = [d->queue commandBuffer];
         if (!cmd || !d->upload(previous.get(), layout, a, cmd) || !d->upload(current.get(), layout, b, cmd))
             return {};
-        int cols = (current->width + 15) / 16, rows = (current->height + 15) / 16;
-        auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
-                                                                       width:cols
-                                                                      height:rows
-                                                                   mipmapped:NO];
-        desc.usage = MTLTextureUsageShaderWrite | MTLTextureUsageShaderRead;
-        desc.storageMode = MTLStorageModePrivate;
         std::array<id<MTLTexture>, 2> motion {};
-        for (int n = 0; n < 2; n++) {
-            motion[n] = [d->device newTextureWithDescriptor:desc];
-            if (!motion[n])
+        id<MTLBuffer> cameraMotion = nil;
+        const bool local = method == FrameGenerationMethod::Motion;
+        if (local) {
+            if (!d->motionFields(cmd, layout, current->width, current->height, a, b, motion))
                 return {};
+        } else {
+            if (!d->camera || !d->wholeFrame) return {};
+            cameraMotion = [d->device newBufferWithLength:4 * sizeof(float) options:MTLResourceStorageModeShared];
+            if (!cameraMotion) return {};
+            uint32_t blend = method == FrameGenerationMethod::Blend;
             auto enc = [cmd computeCommandEncoder];
-            [enc setTexture:n ? b[0] : a[0] atIndex:0];
-            [enc setTexture:n ? a[0] : b[0] atIndex:1];
-            [enc setTexture:motion[n] atIndex:2];
-            [enc setBytes:&layout.lumaScale length:sizeof(float) atIndex:0];
-            run(enc, d->estimate, cols, rows);
-        }
-        const int fineCols = (current->width + 3) / 4, fineRows = (current->height + 3) / 4;
-        desc.width = fineCols;
-        desc.height = fineRows;
-        for (int n = 0; n < 2; ++n) {
-            auto refined = [d->device newTextureWithDescriptor:desc];
-            if (!refined)
-                return {};
-            auto enc = [cmd computeCommandEncoder];
-            [enc setTexture:n ? b[0] : a[0] atIndex:0];
-            [enc setTexture:n ? a[0] : b[0] atIndex:1];
-            [enc setTexture:motion[n] atIndex:2];
-            [enc setTexture:refined atIndex:3];
-            [enc setBytes:&layout.lumaScale length:sizeof(float) atIndex:0];
-            run(enc, d->refine, fineCols, fineRows);
-            motion[n] = refined;
+            [enc setTexture:a[0] atIndex:0];
+            [enc setTexture:b[0] atIndex:1];
+            [enc setBuffer:cameraMotion offset:0 atIndex:0];
+            [enc setBytes:&layout.lumaScale length:sizeof(float) atIndex:1];
+            [enc setBytes:&blend length:sizeof(blend) atIndex:2];
+            run(enc, d->camera, 8, 8);
         }
         float size[] = { float(current->width), float(current->height) };
         for (int k = 1; k < multiplier; ++k) {
@@ -242,12 +269,16 @@ std::vector<VideoFrameRef> MetalFrames::interpolate(
                 auto enc = [cmd computeCommandEncoder];
                 [enc setTexture:a[i] atIndex:0];
                 [enc setTexture:b[i] atIndex:1];
-                [enc setTexture:motion[0] atIndex:2];
-                [enc setTexture:motion[1] atIndex:3];
+                if (local) {
+                    [enc setTexture:motion[0] atIndex:2];
+                    [enc setTexture:motion[1] atIndex:3];
+                } else {
+                    [enc setBuffer:cameraMotion offset:0 atIndex:2];
+                }
                 [enc setTexture:out[i] atIndex:4];
                 [enc setBytes:phase length:sizeof(phase) atIndex:0];
                 [enc setBytes:size length:sizeof(size) atIndex:1];
-                run(enc, d->synthesize, layout.planes[i].width, layout.planes[i].height);
+                run(enc, local ? d->synthesize : d->wholeFrame, layout.planes[i].width, layout.planes[i].height);
             }
             result.push_back(std::move(frame));
         }
@@ -256,6 +287,14 @@ std::vector<VideoFrameRef> MetalFrames::interpolate(
         if (cmd.status != MTLCommandBufferStatusCompleted) {
             qWarning() << "Metal interpolation failed:" << QString::fromNSString(cmd.error.localizedDescription);
             return {};
+        }
+        if (cameraMotion) {
+            const auto *decision = static_cast<const float *>(cameraMotion.contents);
+            // The scheduler can keep native cadence when the whole-frame method holds its sources.
+            if (decision[0] == 0 && decision[1] == 0 && decision[2] == 0) {
+                for (int k = 1; k < multiplier; ++k)
+                    result[k - 1] = 2 * k < multiplier ? previous : current;
+            }
         }
         return result;
     }

@@ -1,4 +1,5 @@
 #pragma once
+#include "framegenerationmethod.h"
 extern "C" {
 #include <libavutil/frame.h>
 }
@@ -21,7 +22,8 @@ public:
     static bool accepts(const AVFrame* frame);
     static int displayHz(QScreen* screen, void* windowView);
     std::vector<VideoFrameRef> interpolate(
-        const VideoFrameRef& previous, const VideoFrameRef& current, int multiplier);
+        const VideoFrameRef& previous, const VideoFrameRef& current, int multiplier,
+        FrameGenerationMethod method = FrameGenerationMethod::Motion);
 
 private:
     struct Impl;

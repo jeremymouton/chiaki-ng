@@ -169,6 +169,7 @@ public:
 #ifdef Q_OS_MACOS
     QJsonObject frameGenerationState() const;
     void setFrameGenerationTarget(int fps);
+    void setFrameGenerationMethod(int value);
 #endif
     VideoPreset videoPreset() const;
     void setVideoPreset(VideoPreset mode);
@@ -181,6 +182,7 @@ public:
     Q_INVOKABLE void requestOverlayUpdate();
     Q_INVOKABLE void setOverlayInteractionActive(bool active);
     StreamFrameCounts streamFrameCounts() const;
+    void requestPictureStats() { picture_stats_requested.storeRelease(1); }
     Q_INVOKABLE void setStatsOverlayActive(bool active);
     Q_INVOKABLE void noteLoadingTransitionComplete();
     Q_INVOKABLE void presentStartupWarmupFrame(unsigned width, unsigned height, bool hdr);
@@ -219,6 +221,7 @@ signals:
     void pendingFrameAgeChanged();
     void loadingTransitionCompleteChanged();
     void statsOverlayActiveChanged();
+    void pictureStatsSampled(const QString &text);
 
 private:
     friend class BufferedPlaybackPacerThread;
@@ -490,6 +493,7 @@ private:
     QAtomicInteger<quint64> rendered_frame_count = 0;
     StatsOverlayWidget *stats_overlay_widget = nullptr;
     bool stats_overlay_visible = false;
+    QAtomicInt picture_stats_requested{0};
     QAtomicInteger<quint64> startup_video_visible_generation = 0;
     bool startup_warmup_frame_active = false;
     bool vulkan_deferred_swap_enabled = false;
