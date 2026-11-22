@@ -294,6 +294,41 @@ vec4 samplePicture(sampler2D picture, vec2 uv, vec2 lumaSize)
 }
 )";
 
+// Mirrors trajectoryError and pixelMotion in motion.metal. Needs LA0, LB0, lsize and lumaScale.
+const char* motionHelpers = R"(
+const vec2 trajectoryTaps[5] = vec2[](vec2(0.0), vec2(1, 0), vec2(-1, 0), vec2(0, 1), vec2(0, -1));
+
+float trajectoryError(vec2 uv, vec2 v, float t)
+{
+    float error = 0.0;
+    for (int i = 0; i < 5; ++i) {
+        vec2 p = uv + trajectoryTaps[i] / lsize;
+        error += abs(textureLod(LA0, p - v * t / lsize, 0.0).r - textureLod(LB0, p + v * (1.0 - t) / lsize, 0.0).r);
+    }
+    return error;
+}
+
+vec3 pixelMotion(sampler2D field, vec2 cell, vec2 uv, float t, float direction)
+{
+    vec2 step = 1.0 / vec2(textureSize(field, 0));
+    vec3 own = texture(field, cell).xyz;
+    vec3 best = own;
+    float bestCost = -1.0;
+    for (int i = 1; i < 5; ++i) {
+        vec3 v = texture(field, cell + trajectoryTaps[i] * step).xyz;
+        if (distance(v.xy, own.xy) < 1.5 || v.z + 0.015 >= own.z) continue;
+        if (bestCost < 0.0)
+            bestCost = trajectoryError(uv, direction * own.xy, t) * lumaScale;
+        float cost = trajectoryError(uv, direction * v.xy, t) * lumaScale + 0.01;
+        if (cost < bestCost) {
+            bestCost = cost;
+            best = v;
+        }
+    }
+    return best;
+}
+)";
+
 const char* synthesizeBody = R"(
     ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
     ivec2 osize = imageSize(OUT);
@@ -306,6 +341,10 @@ const char* synthesizeBody = R"(
     vec2 r0 = texture(BWD, gridUV).xy;
     vec3 f = texture(FWD, gridUV - f0 * t / gridSize).xyz;
     vec3 r = texture(BWD, gridUV - r0 * (1.0 - t) / gridSize).xyz;
+    if (length(f.xy + r.xy) > 1.0) {
+        f = pixelMotion(FWD, gridUV - f0 * t / gridSize, uv, t, 1.0);
+        r = pixelMotion(BWD, gridUV - r0 * (1.0 - t) / gridSize, uv, t, -1.0);
+    }
     vec4 color;
     // If neither source matches, preserve a real frame at a scene change.
     if (min(f.z, r.z) > 0.09) {
@@ -850,13 +889,14 @@ std::vector<VideoFrameRef> VulkanFrames::interpolate(
                 sampled("FWD", d->fine[0], false), sampled("BWD", d->fine[1], false), image("OUT", d->output[k - 1][i]),
                 sampled("LA1", d->level(0, 1)), sampled("LB1", d->level(1, 1)), buffer("HOLD", d->decision, &holdLayout) };
             // A pass cannot bind one texture twice, and the luma plane is also the luma reference.
-            static const std::string lumaPlane = std::string("#define LA0 PA\n#define LB0 PB\n") + pictureHelpers;
+            static const std::string lumaPlane = std::string("#define LA0 PA\n#define LB0 PB\n") + pictureHelpers + motionHelpers;
+            static const std::string chromaPlane = std::string(pictureHelpers) + motionHelpers;
             if (i) {
                 synthesis.push_back(sampled("LA0", d->level(0, 0)));
                 synthesis.push_back(sampled("LB0", d->level(1, 0)));
             }
             const bool ok = local
-                ? d->run(i ? pictureHelpers : lumaPlane.c_str(), synthesizeBody, synthesis, vars, p.width, p.height)
+                ? d->run(i ? chromaPlane.c_str() : lumaPlane.c_str(), synthesizeBody, synthesis, vars, p.width, p.height)
                 : d->run(pictureHelpers, wholeFrameBody,
                       { sampled("PA", d->source[0][i]), sampled("PB", d->source[1][i]),
                         image("OUT", d->output[k - 1][i]), buffer("MOTION", d->decision, &motionLayout) },

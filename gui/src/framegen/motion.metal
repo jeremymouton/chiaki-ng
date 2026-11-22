@@ -269,6 +269,48 @@ float4 samplePicture(texture2d<float, access::sample> picture, float2 uv, float2
         0, 0, 1);
 }
 
+constant float2 trajectoryTaps[5] = { float2(0), float2(1, 0), float2(-1, 0), float2(0, 1), float2(0, -1) };
+
+// Disagreement between the two source frames along a straight path through uv, where v is
+// the displacement from frame A to frame B in luma pixels.
+float trajectoryError(texture2d<float, access::sample> lumaA, texture2d<float, access::sample> lumaB, float2 uv,
+                      float2 v, float t, float2 lumaSize)
+{
+    float error = 0;
+    for (int i = 0; i < 5; ++i) {
+        float2 p = uv + trajectoryTaps[i] / lumaSize;
+        error += abs(lumaA.sample(linearSampler, p - v * t / lumaSize, level(0)).r
+                     - lumaB.sample(linearSampler, p + v * (1 - t) / lumaSize, level(0)).r);
+    }
+    return error;
+}
+
+// The motion grid has one vector per 4×4 block. Choosing each pixel's vector from the
+// neighbouring blocks keeps outlines on the moving object instead of on the grid.
+float3 pixelMotion(texture2d<float, access::sample> field, texture2d<float, access::sample> lumaA,
+                   texture2d<float, access::sample> lumaB, float2 cell, float2 uv, float t, float direction,
+                   float2 lumaSize, float scale)
+{
+    float2 step = 1 / float2(field.get_width(), field.get_height());
+    const float3 own = field.sample(nearestSampler, cell).xyz;
+    float3 best = own;
+    float bestCost = -1;
+    for (int i = 1; i < 5; ++i) {
+        float3 v = field.sample(nearestSampler, cell + trajectoryTaps[i] * step).xyz;
+        // An outline separates clearly different motion, and the block that straddles it matches
+        // worse than its neighbour. Small differences elsewhere are estimation noise.
+        if (distance(v.xy, own.xy) < 1.5f || v.z + 0.015f >= own.z) continue;
+        if (bestCost < 0)
+            bestCost = trajectoryError(lumaA, lumaB, uv, direction * own.xy, t, lumaSize) * scale;
+        float cost = trajectoryError(lumaA, lumaB, uv, direction * v.xy, t, lumaSize) * scale + 0.01f;
+        if (cost < bestCost) {
+            bestCost = cost;
+            best = v;
+        }
+    }
+    return best;
+}
+
 struct Phase {
     float t;
     float quantum;
@@ -293,6 +335,11 @@ kernel void synthesize(texture2d<float, access::sample> a [[texture(0)]],
     float2 r0 = backward.sample(nearestSampler, gridUV).xy;
     float3 f = forward.sample(nearestSampler, gridUV - f0 * t / gridSize).xyz;
     float3 r = backward.sample(nearestSampler, gridUV - r0 * (1 - t) / gridSize).xyz;
+    // Where the two directions agree, the block vectors already fit; reconsider only outlines and occlusions.
+    if (length(f.xy + r.xy) > 1.0f) {
+        f = pixelMotion(forward, lumaA, lumaB, gridUV - f0 * t / gridSize, uv, t, 1, lumaSize, phase.lumaScale);
+        r = pixelMotion(backward, lumaA, lumaB, gridUV - r0 * (1 - t) / gridSize, uv, t, -1, lumaSize, phase.lumaScale);
+    }
     float4 color;
     // If neither source matches, preserve a real frame at a scene change.
     if (min(f.z, r.z) > 0.09f) {
