@@ -54,6 +54,28 @@ let settingsOpener = "settings-nav";
 let expandedPicture = false;
 let motionOpen = false;
 let liveHistory = [];
+let movingLens = false;
+let lastPictureControl = "";
+let hiddenPanel = null;
+window.tvRememberPanel = function () {
+    const field = main.querySelector("input[data-key=number]");
+    hiddenPanel = { focus: lastPictureControl, scroll: main.querySelector(".dock-body")?.scrollTop || 0,
+        number: field?.value };
+};
+window.tvRestorePanel = function () {
+    if (!hiddenPanel || state?.screen !== "picture") return;
+    const body = main.querySelector(".dock-body");
+    if (body) body.scrollTop = hiddenPanel.scroll;
+    const field = main.querySelector("input[data-key=number]");
+    if (field && hiddenPanel.number !== undefined) field.value = hiddenPanel.number;
+    focusKey(hiddenPanel.focus);
+    hiddenPanel = null;
+};
+let pictureInput = "pointer";
+function hideControls() {
+    movingLens = false;
+    send("hide", { input: pictureInput });
+}
 let sampleSplit = -1;
 let sampleTrial = 0,
     sampleOriginal = false;
@@ -381,7 +403,31 @@ function comparisonControls(container, actions, sample) {
         change(percent);
     };
     row.append(el("span", "", "Original"), range, el("span", "", "Filtered"));
-    container.append(row);
+    if (!sample) {
+        const tools = el("div", "lens-tools");
+        const lens = button("Magnify 3×", "lens", "soft", () =>
+            send("lens", { value: state.lens ? 0 : 1 }));
+        lens.setAttribute("aria-pressed", String(!!state.lens));
+        tools.append(lens);
+        if (state.lens) {
+            const move = button(movingLens ? "Done moving" : "Move spot", "lens-move", "quiet", () => {
+                movingLens = !movingLens;
+                pendingFocus = "lens-move";
+                render();
+            });
+            move.setAttribute("aria-pressed", String(movingLens));
+            move.setAttribute("aria-description", "Use the directional buttons to move the spot. Press Enter or Select to finish.");
+            move.title = "Click the picture to pick a spot, or select Move spot and use the arrows.";
+            const freeze = button(state.lens === 2 ? "Unfreeze detail" : "Freeze detail", "lens-freeze", "quiet", () =>
+                send("lens", { value: state.lens === 2 ? 1 : 2 }));
+            freeze.setAttribute("aria-pressed", String(state.lens === 2));
+            tools.append(move, freeze);
+        } else movingLens = false;
+        const controls = el("div", "inspect-controls");
+        controls.classList.toggle("magnifying", !!state.lens);
+        controls.append(row, tools);
+        container.append(controls);
+    } else container.append(row);
 }
 
 const sampleHandle = document.querySelector("#sample-divider");
@@ -733,7 +779,7 @@ function motionChoices() {
         ? motion.rate ? "Output target " + motion.rate + " fps" : "Using source frames"
         : "Off");
     panel.append(choices, el("p", "desc liveNote", status + " · Display " + motion.display + " Hz"),
-        el("p", "desc", "Smooths 30 fps games. Adds about 40 ms of video delay. Changes apply immediately."));
+        el("p", "desc", "Smooths 30 fps games. Adds about 40 ms of video delay."));
     return panel;
 }
 function openLive(tab, opener, focus) {
@@ -751,7 +797,7 @@ function liveLink(label, tab, value, focus) {
     return link;
 }
 function live() {
-    const dirty = state.customEdited || state.savedZoom !== state.trialZoom ||
+    const dirty = state.customEdited || state.motionEdited || state.savedZoom !== state.trialZoom ||
         state.savedDetail !== state.trialDetail || state.saved !== state.trial || state.savedMode !== state.trialMode;
     const top = el("header", "dock-head");
     const titles = { detail: "Live picture", preset: "Picture preset", motion: "Frame generation",
@@ -768,7 +814,10 @@ function live() {
     stats.setAttribute("aria-label", "FPS and stream statistics");
     stats.setAttribute("aria-pressed", String(state.values.showStreamStats));
     stats.prepend(el("i", "hud-light"));
-    top.append(stats, button(dirty ? "Discard & resume" : "Resume", "resume", "quiet", () => send("resume")));
+    top.append(stats);
+    if (dirty || state.split >= 0 || liveTab !== "detail")
+        top.append(button("Hide controls", "hide", "soft", hideControls));
+    top.append(button(dirty ? "Discard" : "Resume", "resume", "quiet", () => send("resume")));
     main.append(top);
 
     const body = el("section", "dock-body");
@@ -950,6 +999,9 @@ function render() {
         if (state.screen === "picture") {
             liveTab = "detail";
             liveHistory = [];
+            movingLens = false;
+            lastPictureControl = "";
+            hiddenPanel = null;
             editing = "";
         }
         if (lastScreen === "form") {
@@ -1048,7 +1100,7 @@ function goBack() {
             liveTab = previous.tab;
             pendingFocus = previous.opener;
             render();
-        } else send("resume");
+        } else hideControls();
         return;
     }
     if (editing) {
@@ -1068,16 +1120,30 @@ function goBack() {
     if (page !== "home") route("home", settingsOpener);
     else send("quit");
 }
-window.tvNavigate = function (key) {
+window.tvNavigate = function (key, input = "directional") {
+    pictureInput = input;
     if (!state) return;
     document.body.classList.add("directional");
+    if (movingLens && state.screen === "picture" && state.lens && document.activeElement?.dataset.key === "lens-move") {
+        const steps = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+        if (steps[key]) {
+            const [x, y] = steps[key];
+            send("moveLens", { x, y });
+            return;
+        }
+        if (key === "Enter" || key === "Escape") {
+            movingLens = false;
+            render();
+            return;
+        }
+    }
     if (key === "Escape") {
         goBack();
         return;
     }
     if (key === "Menu") {
         if (state.screen === "form") return;
-        if (state.screen === "picture") send("resume");
+        if (state.screen === "picture") hideControls();
         else settings("Picture");
         return;
     }
@@ -1133,13 +1199,14 @@ for (const btn of nav.querySelectorAll("button")) {
         btn.dataset.page === "home" ? route("home", "connect") : settings(group, "settings-nav");
 }
 document.addEventListener("keydown", (e) => {
+    pictureInput = "keyboard";
     if (e.repeat && ["Enter", "Escape", " "].includes(e.key)) {
         e.preventDefault();
         return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o" && state?.screen === "picture") {
         e.preventDefault();
-        send("resume");
+        hideControls();
         return;
     }
     if (e.altKey || e.metaKey || e.ctrlKey) return;
@@ -1154,10 +1221,18 @@ document.addEventListener("keydown", (e) => {
             !(e.target.matches("input") && (e.key === "ArrowLeft" || e.key === "ArrowRight")))
     ) {
         e.preventDefault();
-        window.tvNavigate(e.key);
+        window.tvNavigate(e.key, "keyboard");
     }
 });
-document.addEventListener("pointerdown", () => document.body.classList.remove("directional"));
+document.addEventListener("pointerdown", () => {
+    pictureInput = "pointer";
+    document.body.classList.remove("directional");
+});
+document.addEventListener("focusin", (e) => {
+    const key = e.target.dataset.key;
+    if (state?.screen === "picture" && key && key !== "hide" && !hiddenPanel) lastPictureControl = key;
+    if (movingLens && e.target.dataset.key !== "lens-move" && e.target !== document.body) movingLens = false;
+});
 let lastHeight = 0;
 new ResizeObserver(() => {
     if (state?.screen !== "picture") {

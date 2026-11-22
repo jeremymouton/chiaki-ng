@@ -657,16 +657,33 @@
     .dock-foot .primary { margin-left: auto; }
     .dock-foot [data-key="tools"] { margin-left: auto; }
     .dock-groups { @apply flex flex-wrap; gap: 0.4rem; }
+    .inspect-controls, .lens-tools { display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; }
+    .live .inspect-controls .comparison-range { flex: 1 1 160px; min-width: 0; }
+    .inspect-controls input { width: 0; }
+    .lens-tools button { font-size: 0.9rem; padding-inline: 0.65rem; }
     .live .comparison-range { flex: none; margin: 0; }
     .dock-body .editor { max-width: none; margin: 0; padding: 0; }
     .dock-body .row, .dock-body .option { padding-block: 0.45rem; min-height: 44px; }
     .dock-body .desc { margin: 0.3rem 0; font-size: 0.88rem; }
     @media (max-width: 540px) {
+        .inspect-controls, .lens-tools { flex-wrap: nowrap; gap: 0.25rem; }
+        .live .inspect-controls .comparison-range { flex: 1 1 0; gap: 0.25rem; }
+        .inspect-controls .comparison-range input { min-width: 1rem; }
+        .lens-tools button { padding-inline: 0.45rem; font-size: 0.85rem; }
+        .dock-foot { gap: 0.25rem; }
+        .dock-foot .quiet { padding-inline: 0.45rem; }
+        .dock-head { flex-wrap: wrap; }
+        .dock-head h1 { flex: 1 1 6ch; overflow-wrap: anywhere; }
         .quick-picture { grid-template-columns: 1fr 1fr; grid-auto-flow: row; }
         .quick-detail { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: space-between; }
         .dock-links { grid-auto-flow: row; }
         .quick-picture .live-link { min-height: 50px; }
         .live #content { padding: 0.45rem 0.7rem; }
+    }
+    @media (max-width: 440px) {
+        .inspect-controls.magnifying .comparison-range span {
+            position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+        }
     }
     .filter-def {
         position: absolute;

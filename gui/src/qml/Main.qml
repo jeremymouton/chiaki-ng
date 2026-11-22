@@ -55,6 +55,83 @@ Item {
             onPositionChanged: mouse => { if (pressed) moveDivider(mouse) }
         }
     }
+    Item {
+        id: lens
+        anchors.fill: parent
+        z: 101
+        visible: Chiaki.window.pictureSplit >= 0 && Chiaki.window.pictureLensMode > 0
+        readonly property rect bounds: Chiaki.window.pictureLensBounds
+        readonly property real paneWidth: width * bounds.width / 2
+        readonly property real paneHeight: height * bounds.height
+        MouseArea {
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Math.abs(mouseX - wipe.edge) <= 8 ? Qt.SplitHCursor : Qt.CrossCursor
+            preventStealing: true
+            function pick(mouse) {
+                Chiaki.window.pictureLensPoint = Qt.point(mouse.x / width, mouse.y / height)
+            }
+            onPressed: mouse => {
+                if (Math.abs(mouse.x - wipe.edge) <= 8) mouse.accepted = false
+                else pick(mouse)
+            }
+            onPositionChanged: mouse => { if (pressed) pick(mouse) }
+        }
+        Rectangle {
+            width: lens.paneWidth / 3
+            height: lens.paneHeight / 3
+            x: Math.max(0, Math.min(lens.width - width, Chiaki.window.pictureLensPoint.x * lens.width - width / 2))
+            y: Math.max(0, Math.min(lens.height - height, Chiaki.window.pictureLensPoint.y * lens.height - height / 2))
+            color: "transparent"
+            border.color: "white"
+            border.width: 2
+            Rectangle { anchors.fill: parent; anchors.margins: 2; color: "transparent"; border.color: "#88000000" }
+        }
+        Repeater {
+            model: [qsTr("Original"), qsTr("Filtered")]
+            Rectangle {
+                required property int index
+                required property string modelData
+                x: lens.width * lens.bounds.x + index * lens.paneWidth
+                y: lens.height * lens.bounds.y
+                width: lens.paneWidth
+                height: lens.paneHeight
+                border.color: "#d0d0df"
+                color: "transparent"
+                Rectangle {
+                    x: 1; y: 1
+                    width: caption.implicitWidth + 12
+                    height: caption.implicitHeight + 6
+                    color: "#dd11121a"
+                    Text {
+                        id: caption
+                        anchors.centerIn: parent
+                        text: parent.parent.modelData + (Chiaki.window.pictureLensMode === 2 ? qsTr(" · Frozen") : " · 3×")
+                        color: "white"
+                        font.pixelSize: Math.max(13, Math.min(18, lens.width / 72))
+                    }
+                }
+            }
+        }
+    }
+    Rectangle {
+        id: trialHint
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: 20
+        z: 102
+        visible: hintTimer.running && !!Chiaki.session
+        width: hintText.implicitWidth + 28
+        height: hintText.implicitHeight + 14
+        radius: height / 2
+        color: "#e0171821"
+        Text { id: hintText; anchors.centerIn: parent; color: "white"; font.pixelSize: 16 }
+        Timer { id: hintTimer; interval: 2600 }
+        Connections {
+            target: Chiaki.window
+            function onPicturePanelHidden(hint) { hintText.text = hint; hintTimer.restart() }
+            function onPicturePanelShown() { hintTimer.stop() }
+        }
+    }
     readonly property var tvForm: {
         if (infoDialog.visible)
             return {id:"info", title:infoDialog.title, text:infoDialog.text, actions:[{id:"back",label:qsTr("OK")}]};

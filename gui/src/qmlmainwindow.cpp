@@ -2565,6 +2565,7 @@ QmlMainWindow::~QmlMainWindow()
 
     if (pl_gpu gpu = placeboGpu()) {
         releaseOriginalPicture();
+        releasePictureLens();
         pl_unmap_avframe(gpu, &direct_frame);
         if (quick_tex)
             pl_tex_destroy(gpu, &quick_tex);
@@ -2856,12 +2857,18 @@ void QmlMainWindow::beginPictureTrial()
 void QmlMainWindow::compareSavedPicture(bool saved)
 {
     settings->CompareSavedPicture(saved);
+#ifdef Q_OS_MACOS
+    if (frame_generator) refreshFrameGeneration();
+#endif
     updatePlacebo();
 }
 
 void QmlMainWindow::endPictureTrial(bool keep)
 {
     settings->EndPictureTrial(keep);
+#ifdef Q_OS_MACOS
+    if (frame_generator) refreshFrameGeneration();
+#endif
     updatePlacebo();
 }
 
@@ -2883,12 +2890,9 @@ void QmlMainWindow::releaseOriginalPicture()
     for (auto &tex : original_planes) pl_tex_destroy(placeboGpu(), &tex);
 }
 
-bool QmlMainWindow::renderOriginalPicture(const pl_frame &source, const pl_frame &display, const QSize &size)
+static bool preparePictureTarget(pl_gpu gpu, pl_tex &image, pl_frame &target, const QSize &size,
+                                 pl_rect2df crop, pl_color_space color)
 {
-    const pl_gpu gpu = placeboGpu();
-    if (!original_renderer) original_renderer = pl_renderer_create(placebo_log, gpu);
-    if (!original_renderer) return false;
-
     pl_tex_params texture{};
     texture.w = size.width();
     texture.h = size.height();
@@ -2896,16 +2900,28 @@ bool QmlMainWindow::renderOriginalPicture(const pl_frame &source, const pl_frame
     const auto caps = static_cast<pl_fmt_caps>(PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_SAMPLEABLE);
     texture.format = pl_find_fmt(gpu, PL_FMT_FLOAT, 4, 16, 0, caps);
     if (!texture.format) texture.format = pl_find_fmt(gpu, PL_FMT_UNORM, 4, 8, 0, caps);
-    if (!texture.format || !pl_tex_recreate(gpu, &original_picture, &texture)) return false;
+    if (!texture.format || !pl_tex_recreate(gpu, &image, &texture)) return false;
 
-    pl_frame target{};
+    target = {};
     target.num_planes = 1;
-    target.planes[0].texture = original_picture;
+    target.planes[0].texture = image;
     target.planes[0].components = 4;
     for (int i = 0; i < 4; ++i) target.planes[0].component_mapping[i] = i;
-    target.crop = display.crop;
+    target.crop = crop;
     target.repr = pl_color_repr_rgb;
-    target.color = display.color;
+    target.color = color;
+
+    return true;
+}
+
+bool QmlMainWindow::renderOriginalPicture(const pl_frame &source, const pl_frame &display, const QSize &size)
+{
+    const pl_gpu gpu = placeboGpu();
+    if (!original_renderer) original_renderer = pl_renderer_create(placebo_log, gpu);
+    if (!original_renderer) return false;
+
+    pl_frame target{};
+    if (!preparePictureTarget(gpu, original_picture, target, size, display.crop, display.color)) return false;
 
     const pl_frame *original = &source;
 #ifdef Q_OS_MACOS
@@ -2925,9 +2941,131 @@ bool QmlMainWindow::renderOriginalPicture(const pl_frame &source, const pl_frame
     return ok;
 }
 
+QmlMainWindow::PictureLensState QmlMainWindow::pictureLensState() const
+{
+    QMutexLocker lock(&lens_mutex);
+    return lens_state;
+}
+
+int QmlMainWindow::pictureLensMode() const { return pictureLensState().mode; }
+QPointF QmlMainWindow::pictureLensPoint() const { return pictureLensState().point; }
+
+void QmlMainWindow::setPictureLensMode(int mode)
+{
+    if (mode < 0 || mode > 2) return;
+    {
+        QMutexLocker lock(&lens_mutex);
+        if (mode == lens_state.mode) return;
+        lens_state.mode = mode;
+        ++lens_state.revision;
+        lens_content_revision.fetchAndAddOrdered(1);
+    }
+    emit pictureLensModeChanged();
+    requestOverlayUpdate();
+}
+
+void QmlMainWindow::setPictureLensPoint(QPointF point)
+{
+    if (!std::isfinite(point.x()) || !std::isfinite(point.y())) return;
+    point = {qBound(0.0, point.x(), 1.0), qBound(0.0, point.y(), 1.0)};
+    {
+        QMutexLocker lock(&lens_mutex);
+        if (point == lens_state.point) return;
+        lens_state.point = point;
+        lens_content_revision.fetchAndAddOrdered(1);
+    }
+    emit pictureLensChanged();
+    requestOverlayUpdate();
+}
+
+void QmlMainWindow::releasePictureLens()
+{
+    const auto gpu = placeboGpu();
+    pl_unmap_avframe(gpu, &frozen_lens_frame);
+    frozen_lens_frame = {};
+    pl_renderer_destroy(&lens_renderer);
+    for (auto &tex : lens_images) pl_tex_destroy(gpu, &tex);
+    for (auto &tex : lens_planes) pl_tex_destroy(gpu, &tex);
+}
+
+bool QmlMainWindow::renderPictureLens(const PictureLensState &lens, quint64 contentRevision, pl_tex liveOriginal,
+                                     const pl_frame &source,
+                                     const pl_frame &display, const pl_render_params &params,
+                                     pl_overlay *overlays, pl_overlay_part *parts)
+{
+    const auto gpu = placeboGpu();
+    if (!lens_renderer) lens_renderer = pl_renderer_create(placebo_log, gpu);
+    if (!lens_renderer) return false;
+    const auto *mapped = pl_get_mapped_avframe(&source);
+    const AVFrame *decoded = mapped;
+#ifdef Q_OS_MACOS
+    if (const auto *original = FrameScheduler::comparisonSource(mapped)) decoded = original;
+#endif
+    const pl_frame *sample = &source;
+    pl_frame temporary{};
+    if (lens.mode == 2 || decoded != mapped) {
+        pl_frame &frame = lens.mode == 2 ? frozen_lens_frame : temporary;
+        if (!frame.num_planes) {
+            pl_avframe_params map{};
+            map.frame = decoded;
+            map.tex = lens_planes.data();
+            if (!decoded || !pl_map_avframe_ex(gpu, &frame, &map)) return false;
+            if (lens.mode == 2) frozen_lens_revision = lens.revision;
+        }
+        sample = &frame;
+    }
+
+    const auto bounds = pictureLensBounds();
+    const int w = swapchain_size.width(), h = swapchain_size.height();
+    const int paneW = qMax(1, qRound(w * bounds.width() / 2));
+    const int paneH = qMax(1, qRound(h * bounds.height()));
+    const QSize patch(qMax(1, qRound(paneW / 3.0)), qMax(1, qRound(paneH / 3.0)));
+    const int x = qBound(0, qRound(lens.point.x() * w - patch.width() * 0.5), w - patch.width());
+    const int y = qBound(0, qRound(lens.point.y() * h - patch.height() * 0.5), h - patch.height());
+    // Translate the full-size display crop so the filters see the same scale as the main picture.
+    pl_rect2df crop = display.crop;
+    crop.x0 -= x; crop.x1 -= x;
+    crop.y0 -= y; crop.y1 -= y;
+    const bool cached = lens.mode == 2 && rendered_lens_revision == contentRevision
+        && rendered_lens_size == swapchain_size && pl_rect2d_eq(rendered_lens_crop, crop)
+        && pl_color_space_equal(&rendered_lens_color, &display.color);
+    bool ok = true;
+    for (int i = 0; i < 2 && ok; ++i) {
+        const bool reuseOriginal = i == 0 && lens.mode == 1 && liveOriginal;
+        if (!reuseOriginal && !cached) {
+            pl_frame target{};
+            ok = preparePictureTarget(gpu, lens_images[i], target, patch, crop, display.color)
+                && pl_render_image(lens_renderer, sample, &target, i ? &params : &pl_render_fast_params);
+        }
+        const float left = qRound(w * bounds.x()) + i * paneW, top = qRound(h * bounds.y());
+        parts[i].src = {0, 0, float(patch.width()), float(patch.height())};
+        if (reuseOriginal)
+            parts[i].src = {float(x), float(y), float(x + patch.width()), float(y + patch.height())};
+        parts[i].dst = {left, top, left + paneW, top + paneH};
+        auto &overlay = overlays[i];
+        overlay.tex = reuseOriginal ? liveOriginal : lens_images[i];
+        overlay.coords = PL_OVERLAY_COORDS_DST_FRAME;
+        overlay.color = display.color;
+        overlay.repr = pl_color_repr_rgb;
+        overlay.repr.alpha = PL_ALPHA_NONE;
+        overlay.parts = &parts[i];
+        overlay.num_parts = 1;
+    }
+    if (ok && lens.mode == 2 && !cached) {
+        rendered_lens_revision = contentRevision;
+        rendered_lens_size = swapchain_size;
+        rendered_lens_crop = crop;
+        rendered_lens_color = display.color;
+    }
+    if (temporary.num_planes) pl_unmap_avframe(gpu, &temporary);
+    return ok;
+}
+
 void QmlMainWindow::setPictureDetail(int strength)
 {
-    picture_detail.storeRelaxed(qBound(0, strength, 100));
+    strength = qBound(0, strength, 100);
+    if (picture_detail.fetchAndStoreOrdered(strength) != strength)
+        lens_content_revision.fetchAndAddOrdered(1);
     requestOverlayUpdate();
 }
 
@@ -2938,7 +3076,7 @@ QmlMainWindow::VideoPreset QmlMainWindow::videoPreset() const
 
 void QmlMainWindow::setVideoPreset(VideoPreset preset)
 {
-    video_preset = preset;
+    if (video_preset.exchange(preset) != preset) lens_content_revision.fetchAndAddOrdered(1);
     schedule_frame_mixer_active.storeRelaxed(configuredFrameMixerEnabledForScheduling() ? 1 : 0);
     emit videoPresetChanged();
 }
@@ -6023,6 +6161,7 @@ void QmlMainWindow::drainDeferredSwaps()
 void QmlMainWindow::updatePlacebo()
 {
     renderparams_changed = true;
+    lens_content_revision.fetchAndAddOrdered(1);
     schedule_frame_mixer_active.storeRelaxed(configuredFrameMixerEnabledForScheduling() ? 1 : 0);
 }
 
@@ -6605,6 +6744,7 @@ void QmlMainWindow::handleVulkanRendererFallback(const QString &title, const QSt
 
 void QmlMainWindow::render()
 {
+    const auto lensContentRevision = lens_content_revision.loadAcquire();
     Q_ASSERT(QThread::currentThread() == render_thread);
     if (vulkan_device_lost.loadAcquire() != 0) {
         QMutexLocker locker(&render_schedule_mutex);
@@ -7614,6 +7754,12 @@ void QmlMainWindow::render()
         }
     }
     const int split = pictureSplit();
+    const auto lens = split >= 0 || lens_renderer ? pictureLensState() : PictureLensState{};
+    if (!lens.mode && lens_renderer) releasePictureLens();
+    if (frozen_lens_frame.num_planes && frozen_lens_revision != lens.revision) {
+        pl_unmap_avframe(placeboGpu(), &frozen_lens_frame);
+        frozen_lens_frame = {};
+    }
     if (split < 0 && original_renderer) releaseOriginalPicture();
     if (frame_mix.num_frames == 0) {
         if (kept_frame_enqueued) {
@@ -7777,7 +7923,9 @@ void QmlMainWindow::render()
         logLatencyStats("render_prep", render_call_begin_us - render_entry_us_local);
     if (render_call_begin_us >= render_setup_begin_us)
         logRenderSetupStats(render_call_begin_us, render_call_begin_us - render_setup_begin_us);
-    pl_overlay comparisonOverlays[2]{};
+    pl_overlay comparisonOverlays[4]{};
+    pl_overlay_part lensParts[2]{};
+    int comparisonCount = 0;
     pl_overlay_part originalPart{};
     if (split > 0 && hint_frame) {
         if (renderOriginalPicture(*hint_frame, target_frame, swapchain_size)) {
@@ -7791,13 +7939,26 @@ void QmlMainWindow::render()
             original.color = target_frame.color;
             original.parts = &originalPart;
             original.num_parts = 1;
-            comparisonOverlays[1] = overlay;
-            target_frame.overlays = comparisonOverlays;
-            target_frame.num_overlays = 2;
+            ++comparisonCount;
         } else {
             QMetaObject::invokeMethod(this, [this] { setPictureSplit(-1); }, Qt::QueuedConnection);
             qCWarning(chiakiGui) << "Unable to render the original picture for comparison";
         }
+    }
+    if (split >= 0 && lens.mode && hint_frame) {
+        if (renderPictureLens(lens, lensContentRevision, comparisonCount ? original_picture : nullptr,
+                              *hint_frame, target_frame, params, comparisonOverlays + comparisonCount, lensParts)) {
+            comparisonCount += 2;
+        } else {
+            QMetaObject::invokeMethod(this, [this, revision = lens.revision] {
+                if (pictureLensState().revision == revision) setPictureLensMode(0);
+            }, Qt::QueuedConnection);
+        }
+    }
+    if (comparisonCount) {
+        comparisonOverlays[comparisonCount++] = overlay;
+        target_frame.overlays = comparisonOverlays;
+        target_frame.num_overlays = comparisonCount;
     }
     if (!(bypass_frame_queue
         ? pl_render_image(placebo_renderer, &direct_render_frame, &target_frame, &params)

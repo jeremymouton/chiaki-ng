@@ -62,6 +62,9 @@ struct StreamFrameCounts {
 class QmlMainWindow : public QWindow
 {
     Q_OBJECT
+    Q_PROPERTY(int pictureLensMode READ pictureLensMode NOTIFY pictureLensModeChanged)
+    Q_PROPERTY(QPointF pictureLensPoint READ pictureLensPoint WRITE setPictureLensPoint NOTIFY pictureLensChanged)
+    Q_PROPERTY(QRectF pictureLensBounds READ pictureLensBounds CONSTANT)
     Q_PROPERTY(int pictureSplit READ pictureSplit WRITE setPictureSplit NOTIFY pictureSplitChanged)
     Q_PROPERTY(bool hasVideo READ hasVideo NOTIFY hasVideoChanged)
     Q_PROPERTY(int droppedFrames READ droppedFrames NOTIFY droppedFramesChanged)
@@ -156,6 +159,11 @@ public:
     QSize sourceVideoSize() const { return source_video_size; }
     int pictureSplit() const { return picture_split.loadAcquire(); }
     void setPictureSplit(int percent);
+    int pictureLensMode() const;
+    QPointF pictureLensPoint() const;
+    void setPictureLensMode(int mode);
+    void setPictureLensPoint(QPointF point);
+    QRectF pictureLensBounds() const { return {0.26, 0.095, 0.48, 0.19}; }
     int pictureDetail() const { return picture_detail.loadRelaxed(); }
     void setPictureDetail(int strength);
 #ifdef Q_OS_MACOS
@@ -194,6 +202,10 @@ public slots:
 
 signals:
     void pictureSplitChanged();
+    void pictureLensChanged();
+    void pictureLensModeChanged();
+    void picturePanelShown();
+    void picturePanelHidden(const QString &hint);
     void frameGenerationChanged();
     void hasVideoChanged();
     void droppedFramesChanged();
@@ -386,6 +398,28 @@ private:
     pl_swapchain placebo_swapchain = {};
     pl_renderer placebo_renderer = {};
     pl_renderer original_renderer = {};
+    struct PictureLensState {
+        int mode = 0;
+        QPointF point = {0.5, 0.5};
+        quint64 revision = 0;
+    };
+    mutable QMutex lens_mutex;
+    PictureLensState lens_state;
+    PictureLensState pictureLensState() const;
+    pl_renderer lens_renderer = {};
+    std::array<pl_tex, 2> lens_images{};
+    std::array<pl_tex, 4> lens_planes{};
+    pl_frame frozen_lens_frame{};
+    quint64 frozen_lens_revision = 0;
+    QAtomicInteger<quint64> lens_content_revision = 1;
+    quint64 rendered_lens_revision = 0;
+    QSize rendered_lens_size;
+    pl_rect2df rendered_lens_crop{};
+    pl_color_space rendered_lens_color{};
+    void releasePictureLens();
+    bool renderPictureLens(const PictureLensState &lens, quint64 contentRevision, pl_tex liveOriginal,
+                           const pl_frame &source, const pl_frame &display,
+                           const pl_render_params &params, pl_overlay *overlays, pl_overlay_part *parts);
     pl_tex original_picture = {};
     std::array<pl_tex, 4> original_planes{};
     bool renderOriginalPicture(const pl_frame &source, const pl_frame &display, const QSize &size);

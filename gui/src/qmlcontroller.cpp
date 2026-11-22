@@ -143,8 +143,8 @@ void QmlController::sendKey(Qt::Key key, Qt::KeyboardModifiers modifiers)
             receiver = focus_window;
     }
 
-    QKeyEvent press(QEvent::KeyPress, key, modifiers);
-    QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier);
+    ControllerKeyEvent press(QEvent::KeyPress, key, modifiers);
+    ControllerKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier);
     QGuiApplication::sendEvent(receiver, &press);
     QGuiApplication::sendEvent(receiver, &release);
 }

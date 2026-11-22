@@ -3,6 +3,8 @@
 #include "qmlbackend.h"
 #include "qmlmainwindow.h"
 #include "qmlsettings.h"
+#include "qmlcontroller.h"
+#include <QKeySequence>
 #include <QCryptographicHash>
 #include <QFile>
 #include <QJsonArray>
@@ -44,6 +46,13 @@ struct TvMenu::Impl {
     bool captureKey = false;
     bool ready = false;
     bool picture = false;
+    bool suspended = false;
+    int suspendedSplit = -1;
+    int savedMotion = 0;
+    int trialMotion = 0;
+    bool suspendedOriginal = false;
+    QString directionalHint;
+    QString shortcutInput;
     int panelHeight = 200;
     int maxPanelHeight = 0;
     bool side = false;
@@ -81,8 +90,11 @@ TvMenu::TvMenu(QmlMainWindow* window, QObject* root)
     connect(root, SIGNAL(tvFormChanged()), this, SLOT(refresh()));
     connect(root, SIGNAL(tvHomeAvailableChanged()), this, SLOT(refresh()));
     connect(window, &QmlMainWindow::pictureSplitChanged, this, [this] {
-        if (d->ready && d->picture && d->visible)
+        if (d->ready && pictureOpen() && d->visible)
             d->view->evaluate(QStringLiteral("window.tvDivider(%1)").arg(d->window->pictureSplit()));
+    });
+    connect(window, &QmlMainWindow::pictureLensModeChanged, this, [this] {
+        if (d->ready && pictureOpen() && d->visible) refresh();
     });
     connect(window, &QmlMainWindow::frameGenerationChanged, this, &TvMenu::refresh);
     connect(window, &QWindow::widthChanged, this, &TvMenu::layout);
@@ -144,15 +156,24 @@ void TvMenu::webProcessEnded()
 
 bool TvMenu::ready() const { return d->ready; }
 
-bool TvMenu::pictureOpen() const { return d->picture; }
+bool TvMenu::pictureOpen() const { return d->picture && !d->suspended; }
 
 bool TvMenu::toggle()
 {
     if (!d->ready)
         return false;
-    if (d->picture)
-        closePicture();
-    else {
+    if (d->suspended) {
+        d->suspended = false;
+        emit d->window->picturePanelShown();
+        d->window->grabInput();
+        if (d->suspendedOriginal) applyPicture(true);
+        d->window->setPictureSplit(d->suspendedSplit);
+        refresh();
+        d->view->evaluate("window.tvRestorePanel()");
+    } else if (d->picture) {
+        hidePicture(d->shortcutInput);
+        d->shortcutInput.clear();
+    } else {
         d->saved = d->trial = static_cast<int>(d->window->videoPreset());
         d->savedDetail = d->trialDetail = d->window->pictureDetail();
         d->savedMode = d->trialMode = static_cast<int>(d->window->videoMode());
@@ -160,6 +181,9 @@ bool TvMenu::toggle()
         d->customEdited = false;
         d->savedZoom = d->trialZoom = d->window->zoomFactor();
         d->window->beginPictureTrial();
+#ifdef Q_OS_MACOS
+        d->savedMotion = d->trialMotion = d->window->frameGenerationState().value("target").toInt();
+#endif
         d->picture = true;
         d->window->grabInput();
         refresh();
@@ -169,7 +193,7 @@ bool TvMenu::toggle()
 
 void TvMenu::applyPicture(bool original)
 {
-    if (d->original != original && d->customEdited)
+    if (d->original != original)
         d->window->compareSavedPicture(original);
     d->original = original;
     d->window->setZoomFactor(original ? d->savedZoom : d->trialZoom);
@@ -179,8 +203,28 @@ void TvMenu::applyPicture(bool original)
     d->window->requestOverlayUpdate();
 }
 
+void TvMenu::hidePicture(const QString &input)
+{
+    d->view->evaluate("window.tvRememberPanel()");
+    d->suspendedOriginal = d->original;
+    d->suspended = true;
+    d->suspendedSplit = d->window->pictureSplit();
+    d->window->setPictureSplit(-1);
+    applyPicture(false);
+    d->window->releaseInput();
+    refresh();
+    QString hint = tr("Open Picture… in the upper-right corner to return");
+    if (input == "keyboard")
+        hint = tr("Press %1 to return").arg(QKeySequence(Qt::CTRL | Qt::Key_O).toString(QKeySequence::NativeText));
+    else if (input == "directional" && !d->directionalHint.isEmpty())
+        hint = d->directionalHint;
+    emit d->window->picturePanelHidden(hint);
+}
+
 void TvMenu::closePicture(bool keep)
 {
+    d->window->setPictureLensMode(0);
+    d->window->setPictureLensPoint({0.5, 0.5});
     d->window->setPictureSplit(-1);
     if (keep)
         applyPicture(false);
@@ -195,7 +239,9 @@ void TvMenu::closePicture(bool keep)
         applyPicture(true);
     }
     d->picture = false;
-    d->window->releaseInput();
+    if (!d->suspended) d->window->releaseInput();
+    else if (d->ready) d->view->evaluate("window.tvHidden()");
+    d->suspended = false;
     refresh();
 }
 
@@ -223,7 +269,9 @@ void TvMenu::refresh()
 {
     if (!d->ready)
         return;
-    const bool visible = !currentForm(d->root).isEmpty() || d->picture
+    const auto form = currentForm(d->root);
+    const bool hasForm = !form.isEmpty() && !(d->suspended && form.value("id") == "audioSession");
+    const bool visible = hasForm || pictureOpen()
         || (!d->window->getBackend()->qmlSession() && d->root->property("tvHomeAvailable").toBool());
     const bool playing = d->window->getBackend()->qmlSession() != nullptr;
     const bool wasVisible = d->visible;
@@ -237,7 +285,7 @@ void TvMenu::refresh()
             d->view->focus(!capture);
         d->captureKey = capture;
     } else if (wasVisible) {
-        d->view->evaluate("window.tvHidden()");
+        if (!d->suspended) d->view->evaluate("window.tvHidden()");
         d->view->focus(false);
     }
 }
@@ -303,6 +351,7 @@ void TvMenu::sendState()
         { "values", values }, { "devices", d->devices }, { "discovery", backend->discoveryEnabled() },
         { "saved", d->saved }, { "trial", d->trial }, { "savedDetail", d->savedDetail },
         { "trialDetail", d->trialDetail }, { "savedMode", d->savedMode }, { "trialMode", d->trialMode },
+        { "motionEdited", d->trialMotion != d->savedMotion }, { "lens", d->window->pictureLensMode() },
         { "split", d->window->pictureSplit() }, { "original", d->original } };
 #ifdef Q_OS_MACOS
     const auto motion = d->window->frameGenerationState();
@@ -376,7 +425,12 @@ void TvMenu::receive(const QJsonObject& m)
     }
 #ifdef Q_OS_MACOS
     if (action == "frameGeneration") {
+        if (d->picture) applyPicture(false);
         d->window->setFrameGenerationTarget(m["value"].toInt(-1));
+        if (d->picture) {
+            d->trialMotion = d->window->frameGenerationState().value("target").toInt();
+            refresh();
+        }
         return;
     }
 #endif
@@ -388,7 +442,21 @@ void TvMenu::receive(const QJsonObject& m)
                 applyPicture(false);
                 refresh();
             }
+            if (value < 0) d->window->setPictureLensMode(0);
             d->window->setPictureSplit(value);
+            return;
+        }
+        if (action == "hide") {
+            hidePicture(m["input"].toString());
+            return;
+        }
+        if (action == "lens" && d->window->pictureSplit() >= 0) {
+            d->window->setPictureLensMode(m["value"].toInt());
+            return;
+        }
+        if (action == "moveLens" && d->window->pictureLensMode() && d->window->pictureSplit() >= 0) {
+            auto delta = QPointF(qBound(-1, m["x"].toInt(), 1), qBound(-1, m["y"].toInt(), 1));
+            d->window->setPictureLensPoint(d->window->pictureLensPoint() + delta * 0.025);
             return;
         }
         if (action == "height") {
@@ -441,12 +509,14 @@ void TvMenu::receive(const QJsonObject& m)
             if (backend->qmlSession() && backend->qmlSession()->GetConnected())
                 backend->sessionGoHome();
         } else if (action == "compare") {
+            d->window->setPictureLensMode(0);
             d->window->setPictureSplit(-1);
             applyPicture(!d->original);
         } else if (action == "undo") {
             d->window->endPictureTrial(false);
             d->window->beginPictureTrial();
             d->customEdited = false;
+            d->trialMotion = d->savedMotion;
             d->trialZoom = d->savedZoom;
             d->trialDetail = d->savedDetail;
             d->trial = d->saved;
@@ -537,6 +607,19 @@ bool TvMenu::handleKey(QKeyEvent* key)
         }
         return true;
     }
+    const bool controller = dynamic_cast<const ControllerKeyEvent *>(key);
+    if (controller) {
+        const auto *prefs = d->window->getBackend()->qmlSettings();
+        d->directionalHint = prefs->streamMenuEnabled()
+            ? tr("Press %1 to return").arg(prefs->stringForStreamMenuShortcut())
+            : tr("Open Picture… to return");
+    } else if (key->key() == Qt::Key_Select || key->key() == Qt::Key_Back) {
+        d->directionalHint = tr("Press Back on your remote to return");
+    } else if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) {
+        d->directionalHint = tr("Press %1 to return").arg(QKeySequence(Qt::CTRL | Qt::Key_O).toString(QKeySequence::NativeText));
+    }
+    if (key->key() == Qt::Key_O && key->modifiers().testFlag(Qt::ControlModifier))
+        d->shortcutInput = controller ? QStringLiteral("directional") : QStringLiteral("keyboard");
     QString name;
     switch (key->key()) {
     case Qt::Key_Left:

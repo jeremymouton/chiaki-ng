@@ -27,6 +27,7 @@ private:
     struct Impl;
     std::unique_ptr<Impl> d;
     void layout();
+    void hidePicture(const QString &input = {});
     void closePicture(bool keep = false);
     void sendState();
     void applyPicture(bool original);

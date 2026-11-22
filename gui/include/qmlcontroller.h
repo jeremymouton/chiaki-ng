@@ -1,6 +1,12 @@
 #pragma once
 
 #include "controllermanager.h"
+#include <QKeyEvent>
+
+class ControllerKeyEvent : public QKeyEvent {
+public:
+    using QKeyEvent::QKeyEvent;
+};
 
 class QTimer;
 

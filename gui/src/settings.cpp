@@ -756,13 +756,13 @@ static bool validFrameGenerationTarget(int fps)
 
 int Settings::GetFrameGenerationTarget() const
 {
-    const int fps = settings.value("settings/frame_generation_target", 0).toInt();
+    const int fps = pictureOption("settings/frame_generation_target", 0).toInt();
     return validFrameGenerationTarget(fps) ? fps : 0;
 }
 
 void Settings::SetFrameGenerationTarget(int fps)
 {
-    if (validFrameGenerationTarget(fps)) settings.setValue("settings/frame_generation_target", fps);
+    if (validFrameGenerationTarget(fps)) setPictureOption("settings/frame_generation_target", fps);
 }
 
 int Settings::GetPictureDetail() const
