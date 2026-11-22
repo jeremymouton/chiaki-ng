@@ -80,6 +80,9 @@ if(APPLE)
 		src/macMicPermission.m
 		include/macWakeSleep.h
 		src/macWakeSleep.cpp
+		src/framegen/metalframes.mm
+		src/framegen/framescheduler.cpp
+		src/framegen/framegen.qrc
 	)
 elseif(WIN32)
 	list(APPEND SOURCE_FILES
@@ -157,8 +160,8 @@ if(NOT CHIAKI_ENABLE_FFMPEG_DECODER)
 	message(FATAL_ERROR "Chiaki GUI requires CHIAKI_ENABLE_FFMPEG_DECODER=ON")
 endif()
 if(APPLE)
-	set_source_files_properties(src/tv/macview.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-    target_link_libraries(chiaki "-framework WebKit" "-framework AppKit" "-framework AVFoundation" "-framework IOKit")
+	set_source_files_properties(src/tv/macview.mm src/framegen/metalframes.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+	target_link_libraries(chiaki "-framework CoreGraphics" "-framework Metal" "-framework WebKit" "-framework AppKit" "-framework AVFoundation" "-framework IOKit")
 endif()
 
 # set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fanalyzer")
@@ -186,4 +189,14 @@ if(CHIAKI_ENABLE_TESTS)
     target_include_directories(chiaki-picture-trial-test PRIVATE include)
     target_link_libraries(chiaki-picture-trial-test PRIVATE chiaki-lib Qt::Gui SDL2::SDL2)
     add_test(NAME picture-trial COMMAND chiaki-picture-trial-test)
+
+    if(APPLE)
+        add_executable(chiaki-frame-generation-test tests/framegeneration.cpp
+            src/framegen/metalframes.mm src/framegen/framegen.qrc)
+        target_include_directories(chiaki-frame-generation-test PRIVATE src/framegen)
+        target_link_libraries(chiaki-frame-generation-test PRIVATE Qt::Gui FFMPEG::avutil
+            "-framework AppKit" "-framework CoreGraphics" "-framework Metal")
+        add_test(NAME frame-generation COMMAND chiaki-frame-generation-test)
+        set_tests_properties(frame-generation PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
 endif()

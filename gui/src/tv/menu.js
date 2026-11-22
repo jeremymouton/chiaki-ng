@@ -52,6 +52,7 @@ let editorSource = "",
 
 let settingsOpener = "settings-nav";
 let expandedPicture = false;
+let motionOpen = false;
 let liveTools = false;
 let sampleTrial = 0,
     sampleOriginal = false;
@@ -471,6 +472,17 @@ function section() {
                 ),
             );
             list.append(r);
+            if (state.motion) {
+                const toggle = nativeRow("Frame generation", "motion-picker", () => {
+                    motionOpen = !motionOpen;
+                    pendingFocus = "motion-picker";
+                    render();
+                });
+                toggle.lastChild.textContent = state.motion.target ? state.motion.target + " fps" : "Off";
+                toggle.setAttribute("aria-expanded", String(motionOpen));
+                list.append(toggle);
+                if (motionOpen) list.append(motionChoices());
+            }
             continue;
         }
         if (group === "Picture" && !expandedPicture && !["videoPreset", "vSyncEnabled"].includes(key))
@@ -613,6 +625,26 @@ function advancedAvailable(key, rule) {
         (!rule.requires || Object.entries(rule.requires).every(([k, v]) => state.values[k] === v))
     );
 }
+function motionChoices() {
+    const motion = state.motion;
+    const panel = el("div", "motionChoices");
+    const choices = el("div", "presets");
+    choices.setAttribute("role", "group");
+    choices.setAttribute("aria-label", "Frame generation target");
+    for (const value of [0, 60, 90, 120, 240]) {
+        const b = button(value ? value + " fps" : "Off", "motion-" + value, "chip", () =>
+            send("frameGeneration", { value }),
+        );
+        b.setAttribute("aria-pressed", String(motion.target === value));
+        choices.append(b);
+    }
+    const status = motion.status || (motion.target
+        ? motion.rate ? "Output target " + motion.rate + " fps" : "Using source frames"
+        : "Off");
+    panel.append(choices, el("p", "desc liveNote", status + " · Display " + motion.display + " Hz"),
+        el("p", "desc", "Smooths 30 fps games. Adds about 40 ms of video delay. Changes apply immediately."));
+    return panel;
+}
 function switchTab(tab) {
     liveTab = tab;
     editing = "";
@@ -649,6 +681,7 @@ function live() {
             state.output.height;
     const titles = {
         detail: "Fine detail",
+        motion: "Frame generation",
         preset: "Render preset",
         mode: "Framing",
         more: "Stream controls",
@@ -664,6 +697,7 @@ function live() {
     for (const [id, label] of [
         ["preset", "Preset"],
         ["detail", "Fine detail"],
+        ...(state.motion ? [["motion", "Motion"]] : []),
         ["mode", "Framing"],
         ["more", "More"],
     ]) {
@@ -672,7 +706,9 @@ function live() {
         tabs.append(b);
     }
     if (liveTools) main.append(tabs);
-    if (liveTab === "advanced") {
+    if (liveTab === "motion") {
+        main.append(motionChoices());
+    } else if (liveTab === "advanced") {
         const intro = el("div", "sectionhead");
         intro.append(
             el("h2", "", "Advanced picture"),
@@ -769,11 +805,15 @@ function live() {
         render();
     });
     tools.setAttribute("aria-expanded", String(liveTools));
-    actions.insertBefore(tools, actions.lastChild);
-    actions.insertBefore(
-        button("Resume", "resume", "quiet", () => send("resume")),
-        actions.lastChild,
-    );
+    if (liveTab === "motion" && !dirty) {
+        actions.replaceChildren(tools, button("Resume", "resume", "primary", () => send("resume")));
+    } else {
+        actions.insertBefore(tools, actions.lastChild);
+        actions.insertBefore(
+            button("Resume", "resume", "quiet", () => send("resume")),
+            actions.lastChild,
+        );
+    }
     main.append(actions);
 }
 

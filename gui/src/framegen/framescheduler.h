@@ -1,0 +1,48 @@
+#pragma once
+
+#include "metalframes.h"
+#include <chiaki/ffmpegdecoder.h>
+#include <QElapsedTimer>
+#include <QThreadPool>
+#include <QTimer>
+#include <deque>
+#include <functional>
+
+class FrameScheduler : public QObject {
+public:
+    using Present = std::function<void(ChiakiFfmpegFrame, int, qint64)>;
+    explicit FrameScheduler(Present present);
+    ~FrameScheduler() override;
+
+    void setRate(int fps);
+    int rate() const { return fps; }
+    void reset();
+    void submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery);
+    QString status() const { return message; }
+    std::function<void()> statusChanged;
+
+private:
+    struct Output {
+        VideoFrameRef image;
+        double pts;
+        qint64 due;
+        bool original;
+    };
+    void queue(Output output);
+    void deliver();
+    void setStatus(const QString& value);
+    Present present;
+    MetalFrames engine;
+    QThreadPool worker;
+    QElapsedTimer clock;
+    QTimer timer;
+    std::deque<Output> pending;
+    VideoFrameRef previous;
+    double previousPts = 0, originPts = 0, lastPts = -1;
+    qint64 originUs = 0;
+    qint64 retryAfterUs = 0;
+    int fps = 0;
+    quint64 generation = 0;
+    bool busy = false;
+    QString message;
+};

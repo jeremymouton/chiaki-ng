@@ -79,6 +79,7 @@ TvMenu::TvMenu(QmlMainWindow* window, QObject* root)
     d->view->load(d->html);
     connect(root, SIGNAL(tvFormChanged()), this, SLOT(refresh()));
     connect(root, SIGNAL(tvHomeAvailableChanged()), this, SLOT(refresh()));
+    connect(window, &QmlMainWindow::frameGenerationChanged, this, &TvMenu::refresh);
     connect(window, &QWindow::widthChanged, this, &TvMenu::layout);
     connect(window, &QWindow::heightChanged, this, &TvMenu::layout);
     auto backend = window->getBackend();
@@ -291,6 +292,10 @@ void TvMenu::sendState()
         { "saved", d->saved }, { "trial", d->trial }, { "savedDetail", d->savedDetail },
         { "trialDetail", d->trialDetail }, { "savedMode", d->savedMode }, { "trialMode", d->trialMode },
         { "original", d->original } };
+#ifdef Q_OS_MACOS
+    const auto motion = d->window->frameGenerationState();
+    if (!motion.isEmpty()) state.insert("motion", motion);
+#endif
     d->view->evaluate(
         "window.tvUpdate(" + QString::fromUtf8(QJsonDocument(state).toJson(QJsonDocument::Compact)) + ")");
 }
@@ -357,6 +362,12 @@ void TvMenu::receive(const QJsonObject& m)
                 Q_ARG(QVariant, m["fields"].toObject().toVariantMap()));
         return;
     }
+#ifdef Q_OS_MACOS
+    if (action == "frameGeneration") {
+        d->window->setFrameGenerationTarget(m["value"].toInt(-1));
+        return;
+    }
+#endif
     if (d->picture) {
         if (action == "height") {
             d->panelHeight = qBound(100, m["value"].toInt(240), 5000);

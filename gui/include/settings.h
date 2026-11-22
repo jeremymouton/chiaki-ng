@@ -384,6 +384,8 @@ class Settings : public QObject
 		uint GetCustomResolutionHeight() const;
 		void SetCustomResolutionHeight(uint length);
 
+		int GetFrameGenerationTarget() const;
+		void SetFrameGenerationTarget(int fps);
 		int GetPictureDetail() const;
 		void SetPictureDetail(int strength);
 		PlaceboPreset GetPlaceboPreset() const;

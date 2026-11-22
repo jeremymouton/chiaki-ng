@@ -1,4 +1,7 @@
 #include "qmlmainwindow.h"
+#ifdef Q_OS_MACOS
+#include "framegen/framescheduler.h"
+#endif
 #ifdef CHIAKI_HAVE_TV_MENU
 #include "tvmenu.h"
 #endif
@@ -2560,6 +2563,10 @@ QmlMainWindow::QmlMainWindow(const StreamSessionConnectInfo &connect_info)
 QmlMainWindow::~QmlMainWindow()
 {
     Q_ASSERT(!placebo_swapchain);
+#ifdef Q_OS_MACOS
+    if (frame_generator) frame_generator->statusChanged = {};
+    frame_generator.reset();
+#endif
 #ifdef CHIAKI_HAVE_TV_MENU
     delete tv_menu;
     tv_menu = nullptr;
@@ -2937,6 +2944,12 @@ void QmlMainWindow::setVideoPreset(VideoPreset preset)
 void QmlMainWindow::setSettings(Settings *new_settings)
 {
     settings = new_settings;
+#ifdef Q_OS_MACOS
+    if (frame_generator) {
+        frame_generator->reset();
+        refreshFrameGeneration();
+    }
+#endif
     picture_detail.storeRelaxed(settings->GetPictureDetail());
     setVideoPreset(static_cast<VideoPreset>(settings->GetPlaceboPreset()));
     setZoomFactor(settings->GetZoomFactor());
@@ -2989,6 +3002,21 @@ void QmlMainWindow::show()
             showMaximized();
         setWindowAdjustable(true);
     }
+#ifdef Q_OS_MACOS
+    if (MetalFrames::supported() && !frame_generator) {
+        frame_generator = std::make_unique<FrameScheduler>([this](ChiakiFfmpegFrame frame, int lost, qint64 delivery) {
+            presentOutputFrame(frame, lost, delivery);
+        });
+        frame_generator->statusChanged = [this] { emit frameGenerationChanged(); };
+        auto screenChanged = [this](QScreen *s) {
+            disconnect(refresh_connection);
+            if (s) refresh_connection = connect(s, &QScreen::refreshRateChanged, this, [this] { refreshFrameGeneration(); });
+            refreshFrameGeneration();
+        };
+        connect(this, &QWindow::screenChanged, this, screenChanged);
+        screenChanged(screen());
+    }
+#endif
 #ifdef CHIAKI_HAVE_TV_MENU
     tv_menu = new TvMenu(this, quick_item);
 #endif
@@ -3069,7 +3097,53 @@ bool QmlMainWindow::configuredFrameMixerEnabledForScheduling() const
     return frame_mixer_config(settings) != nullptr;
 }
 
+#ifdef Q_OS_MACOS
+void QmlMainWindow::refreshFrameGeneration()
+{
+    display_hz = MetalFrames::displayHz(screen(), reinterpret_cast<void *>(winId()));
+    const int limit = std::min(settings->GetFrameGenerationTarget(), (display_hz + 1) / 30 * 30);
+    const int rate = limit >= 60 ? limit : 0;
+    frame_generator->setRate(rate);
+    generation_rate.storeRelease(rate);
+    emit frameGenerationChanged();
+}
+
+QJsonObject QmlMainWindow::frameGenerationState() const
+{
+    if (!frame_generator) return {};
+    return {{"target", settings->GetFrameGenerationTarget()}, {"display", display_hz},
+            {"rate", frame_generator->rate()}, {"status", frame_generator->status()}};
+}
+
+void QmlMainWindow::setFrameGenerationTarget(int fps)
+{
+    if (!frame_generator) return;
+    settings->SetFrameGenerationTarget(fps);
+    refreshFrameGeneration();
+}
+#endif
+
+double QmlMainWindow::outputIntervalMs() const
+{
+#ifdef Q_OS_MACOS
+    const int rate = generation_rate.loadAcquire();
+    if (rate) return 1000.0 / rate;
+#endif
+    return stream_configured_frame_interval_ms;
+}
+
 void QmlMainWindow::presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, qint64 decoder_delivery_us)
+{
+#ifdef Q_OS_MACOS
+    if (frame_generator && frame_generator->rate() && session && !startup_warmup_frame_active) {
+        frame_generator->submit(frame, frames_lost, decoder_delivery_us);
+        return;
+    }
+#endif
+    presentOutputFrame(frame, frames_lost, decoder_delivery_us);
+}
+
+void QmlMainWindow::presentOutputFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, qint64 decoder_delivery_us)
 {
     const qint64 present_entry_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
     if (decoder_delivery_us > 0 && present_entry_us >= decoder_delivery_us) {
@@ -5228,6 +5302,9 @@ renderer_backend_ready:
     backend = new QmlBackend(settings, this);
     stats_overlay_widget = new StatsOverlayWidget(this, backend);
     connect(backend, &QmlBackend::sessionChanged, this, [this, exit_app_on_stream_exit](StreamSession *s) {
+#ifdef Q_OS_MACOS
+        if (frame_generator) frame_generator->reset();
+#endif
         const bool preserve_startup_warmup = s && startup_warmup_preserve_next_session_change;
         startup_warmup_preserve_next_session_change = false;
         session = s;
@@ -5587,7 +5664,7 @@ void QmlMainWindow::scheduleBufferedUpdate(UpdateRequestReason reason)
             return true;
         return false;
     };
-    double interval_ms = stream_configured_frame_interval_ms;
+    double interval_ms = outputIntervalMs();
     if (timer_owned_playback) {
         double refresh_rate = screen() ? screen()->refreshRate() : 60.0;
         if (refresh_rate <= 1.0)
@@ -6820,9 +6897,7 @@ void QmlMainWindow::render()
     if (refresh_rate <= 1.0)
         refresh_rate = 60.0;
     const double refresh_interval_s = 1.0 / refresh_rate;
-    const double stream_interval_s = stream_configured_frame_interval_ms > 0.0
-        ? stream_configured_frame_interval_ms / 1000.0
-        : 0.0;
+    const double stream_interval_s = outputIntervalMs() / 1000.0;
     const double vsync_duration = refresh_interval_s;
     const double present_interval_s = refresh_interval_s;
     const bool stream_active = stream_session_active.loadAcquire() != 0;

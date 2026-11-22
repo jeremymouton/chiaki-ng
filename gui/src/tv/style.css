@@ -609,6 +609,9 @@
     .live .editor {
         margin: 0;
     }
+    .motionChoices {
+        @apply grid gap-2 py-2;
+    }
     .liveNote {
         margin: 0.6rem 0;
     }

@@ -6,6 +6,7 @@
 #include <QMutex>
 #include <QAtomicInteger>
 #include <QWindow>
+#include <QJsonObject>
 #include <QQuickWindow>
 #include <QLoggingCategory>
 #include <deque>
@@ -41,6 +42,7 @@ class Settings;
 class StreamSession;
 class QmlBackend;
 class TvMenu;
+class FrameScheduler;
 class QOffscreenSurface;
 class QOpenGLContext;
 class QOpenGLFramebufferObject;
@@ -150,6 +152,10 @@ public:
     QSize sourceVideoSize() const { return source_video_size; }
     int pictureDetail() const { return picture_detail.loadRelaxed(); }
     void setPictureDetail(int strength);
+#ifdef Q_OS_MACOS
+    QJsonObject frameGenerationState() const;
+    void setFrameGenerationTarget(int fps);
+#endif
     VideoPreset videoPreset() const;
     void setVideoPreset(VideoPreset mode);
 
@@ -180,6 +186,7 @@ public slots:
     AVBufferRef *vulkanHwDeviceCtx();
 
 signals:
+    void frameGenerationChanged();
     void hasVideoChanged();
     void droppedFramesChanged();
     void keepVideoChanged();
@@ -336,6 +343,15 @@ private:
     QAtomicInteger<int> picture_detail = 0;
     std::atomic<VideoPreset> video_preset = VideoPreset::HighQuality;
     Settings *settings = {};
+    void presentOutputFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, qint64 decoder_delivery_us);
+    double outputIntervalMs() const;
+#ifdef Q_OS_MACOS
+    std::unique_ptr<FrameScheduler> frame_generator;
+    int display_hz = 0;
+    QMetaObject::Connection refresh_connection;
+    void refreshFrameGeneration();
+    QAtomicInteger<int> generation_rate = 0;
+#endif
 
 #ifdef CHIAKI_HAVE_TV_MENU
     TvMenu *tv_menu = nullptr;

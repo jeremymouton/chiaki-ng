@@ -749,6 +749,22 @@ static const QMap<PlaceboPreset, QString> placebo_preset_values = {
 
 static const PlaceboPreset placebo_preset_default = PlaceboPreset::HighQuality;
 
+static bool validFrameGenerationTarget(int fps)
+{
+    return fps == 0 || fps == 60 || fps == 90 || fps == 120 || fps == 240;
+}
+
+int Settings::GetFrameGenerationTarget() const
+{
+    const int fps = settings.value("settings/frame_generation_target", 0).toInt();
+    return validFrameGenerationTarget(fps) ? fps : 0;
+}
+
+void Settings::SetFrameGenerationTarget(int fps)
+{
+    if (validFrameGenerationTarget(fps)) settings.setValue("settings/frame_generation_target", fps);
+}
+
 int Settings::GetPictureDetail() const
 {
     return qBound(0, settings.value("settings/picture_detail", 0).toInt(), 100);

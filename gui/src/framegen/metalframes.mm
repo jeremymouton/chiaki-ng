@@ -1,0 +1,244 @@
+#include "metalframes.h"
+#import <AppKit/AppKit.h>
+#import <Metal/Metal.h>
+#include <QFile>
+#include <QScreen>
+#include <QDebug>
+#include <array>
+#include <cmath>
+
+namespace {
+struct Plane {
+    MTLPixelFormat format;
+    int width, height, stride;
+};
+
+struct Layout {
+    std::array<Plane, 3> planes {};
+    int count;
+    float lumaScale;
+    float quantum;
+    explicit Layout(const AVFrame* f)
+    {
+        bool p010 = f->format == AV_PIX_FMT_P010LE, planar10 = f->format == AV_PIX_FMT_YUV420P10LE;
+        bool wide = p010 || planar10;
+        bool packed = p010 || f->format == AV_PIX_FMT_NV12;
+        count = packed ? 2 : 3;
+        lumaScale = planar10 ? 65535.f / 1023.f : 1.f;
+        quantum = p010 ? 64.f / 65535.f : 0.f;
+        for (int i = 0; i < count; ++i) {
+            int w = i ? (f->width + 1) / 2 : f->width, h = i ? (f->height + 1) / 2 : f->height;
+            bool rg = packed && i;
+            auto fmt = wide ? (rg ? MTLPixelFormatRG16Unorm : MTLPixelFormatR16Unorm)
+                            : (rg ? MTLPixelFormatRG8Unorm : MTLPixelFormatR8Unorm);
+            planes[i] = { fmt, w, h, w * (wide ? 2 : 1) * (rg ? 2 : 1) };
+        }
+    }
+};
+using Textures = std::array<id<MTLTexture>, 3>;
+void releaseMetalBuffer(void* handle, uint8_t*) { CFRelease(handle); }
+
+void run(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> kernel, int w, int h)
+{
+    [encoder setComputePipelineState:kernel];
+    [encoder dispatchThreads:MTLSizeMake(w, h, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+    [encoder endEncoding];
+}
+}
+
+struct MetalFrames::Impl {
+    id<MTLDevice> device = nil;
+    id<MTLCommandQueue> queue = nil;
+    id<MTLComputePipelineState> estimate = nil, synthesize = nil;
+    bool attempted = false;
+
+    bool prepare()
+    {
+        if (attempted)
+            return synthesize && estimate && queue;
+        attempted = true;
+        device = MTLCreateSystemDefaultDevice();
+        QFile file(":/framegen/motion.metal");
+        if (!device || !file.open(QIODevice::ReadOnly))
+            return false;
+        NSError* error = nil;
+        NSString* code = [[NSString alloc] initWithData:file.readAll().toNSData() encoding:NSUTF8StringEncoding];
+        id<MTLLibrary> library = [device newLibraryWithSource:code options:nil error:&error];
+        if (library) {
+            estimate = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"estimate"]
+                                                             error:&error];
+            synthesize = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"synthesize"]
+                                                               error:&error];
+            queue = [device newCommandQueue];
+        }
+        if (error)
+            qWarning() << "Frame interpolation:" << QString::fromNSString(error.localizedDescription);
+        return estimate && synthesize && queue;
+    }
+    bool upload(const AVFrame* f, const Layout& layout, Textures& out, id<MTLCommandBuffer> cmd)
+    {
+        for (int i = 0; i < layout.count; ++i) {
+            const auto& p = layout.planes[i];
+            if (!f->data[i] || f->linesize[i] < p.stride)
+                return false;
+            auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:p.format
+                                                                           width:p.width
+                                                                          height:p.height
+                                                                       mipmapped:i == 0];
+            desc.storageMode = MTLStorageModeShared;
+            desc.usage = MTLTextureUsageShaderRead;
+            out[i] = [device newTextureWithDescriptor:desc];
+            if (!out[i])
+                return false;
+            [out[i] replaceRegion:MTLRegionMake2D(0, 0, p.width, p.height)
+                      mipmapLevel:0
+                        withBytes:f->data[i]
+                      bytesPerRow:f->linesize[i]];
+        }
+        auto blit = [cmd blitCommandEncoder];
+        [blit generateMipmapsForTexture:out[0]];
+        [blit endEncoding];
+        return true;
+    }
+    VideoFrameRef output(const AVFrame* source, const Layout& layout, Textures& textures)
+    {
+        auto frame = ownVideoFrame(av_frame_alloc());
+        if (!frame || av_frame_copy_props(frame.get(), source) < 0)
+            return {};
+        frame->format = source->format;
+        frame->width = source->width;
+        frame->height = source->height;
+        for (int i = 0; i < layout.count; ++i) {
+            auto& p = layout.planes[i];
+            size_t align = [device minimumLinearTextureAlignmentForPixelFormat:p.format];
+            if (!align)
+                return {};
+            size_t stride = (p.stride + align - 1) / align * align, length = stride * p.height;
+            auto buf = [device newBufferWithLength:length options:MTLResourceStorageModeShared];
+            if (!buf)
+                return {};
+            auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:p.format
+                                                                           width:p.width
+                                                                          height:p.height
+                                                                       mipmapped:NO];
+            desc.storageMode = MTLStorageModeShared;
+            desc.usage = MTLTextureUsageShaderWrite;
+            textures[i] = [buf newTextureWithDescriptor:desc offset:0 bytesPerRow:stride];
+            if (!textures[i])
+                return {};
+            void* handle = (__bridge_retained void*)buf;
+            frame->buf[i]
+                = av_buffer_create(static_cast<uint8_t*>(buf.contents), length, releaseMetalBuffer, handle, 0);
+            if (!frame->buf[i]) {
+                CFRelease(handle);
+                return {};
+            }
+            frame->linesize[i] = static_cast<int>(stride);
+            frame->data[i] = frame->buf[i]->data;
+        }
+        return frame;
+    }
+};
+
+MetalFrames::MetalFrames()
+    : d(std::make_unique<Impl>())
+{
+}
+MetalFrames::~MetalFrames() = default;
+bool MetalFrames::supported()
+{
+    static const bool ok = [MTLCreateSystemDefaultDevice() supportsFamily:MTLGPUFamilyApple1];
+    return ok;
+}
+bool MetalFrames::accepts(const AVFrame* f)
+{
+    return f && f->width > 0 && f->width <= 1920 && f->height > 0 && f->height <= 1080
+        && (f->format == AV_PIX_FMT_NV12 || f->format == AV_PIX_FMT_YUV420P || f->format == AV_PIX_FMT_YUVJ420P
+            || f->format == AV_PIX_FMT_P010LE || f->format == AV_PIX_FMT_YUV420P10LE);
+}
+int MetalFrames::displayHz(QScreen* qtScreen, void* windowView)
+{
+    NSView* view = (__bridge NSView*)windowView;
+    NSScreen* screen = view.window.screen ?: NSScreen.mainScreen;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 11, 0)
+    if (qtScreen) {
+        auto* native = qtScreen->nativeInterface<QNativeInterface::QCocoaScreen>();
+        if (native && native->nativeScreen())
+            screen = native->nativeScreen();
+    }
+#else
+    Q_UNUSED(qtScreen);
+#endif
+    auto screenId = [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(screenId);
+    double fixedHz = mode ? CGDisplayModeGetRefreshRate(mode) : 0;
+    if (mode)
+        CGDisplayModeRelease(mode);
+    if (fixedHz > 1)
+        return int(std::lround(fixedHz));
+    if (@available(macOS 12.0, *))
+        return int(screen.maximumFramesPerSecond);
+    return 60;
+}
+std::vector<VideoFrameRef> MetalFrames::interpolate(
+    const VideoFrameRef& previous, const VideoFrameRef& current, int multiplier)
+{
+    @autoreleasepool {
+        std::vector<VideoFrameRef> result;
+        if (!accepts(previous.get()) || !accepts(current.get()) || previous->width != current->width
+            || previous->height != current->height || previous->format != current->format || multiplier < 2
+            || multiplier > 8 || !d->prepare())
+            return {};
+        Layout layout(current.get());
+        Textures a {}, b {};
+        auto cmd = [d->queue commandBuffer];
+        if (!cmd || !d->upload(previous.get(), layout, a, cmd) || !d->upload(current.get(), layout, b, cmd))
+            return {};
+        int cols = (current->width + 15) / 16, rows = (current->height + 15) / 16;
+        auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
+                                                                       width:cols
+                                                                      height:rows
+                                                                   mipmapped:NO];
+        desc.usage = MTLTextureUsageShaderWrite | MTLTextureUsageShaderRead;
+        desc.storageMode = MTLStorageModePrivate;
+        std::array<id<MTLTexture>, 2> motion {};
+        for (int n = 0; n < 2; n++) {
+            motion[n] = [d->device newTextureWithDescriptor:desc];
+            if (!motion[n])
+                return {};
+            auto enc = [cmd computeCommandEncoder];
+            [enc setTexture:n ? b[0] : a[0] atIndex:0];
+            [enc setTexture:n ? a[0] : b[0] atIndex:1];
+            [enc setTexture:motion[n] atIndex:2];
+            [enc setBytes:&layout.lumaScale length:sizeof(float) atIndex:0];
+            run(enc, d->estimate, cols, rows);
+        }
+        float size[] = { float(current->width), float(current->height) };
+        for (int k = 1; k < multiplier; ++k) {
+            Textures out {};
+            auto frame = d->output(current.get(), layout, out);
+            if (!frame)
+                return {};
+            float phase[] = { float(k) / multiplier, layout.quantum };
+            for (int i = 0; i < layout.count; ++i) {
+                auto enc = [cmd computeCommandEncoder];
+                [enc setTexture:a[i] atIndex:0];
+                [enc setTexture:b[i] atIndex:1];
+                [enc setTexture:motion[0] atIndex:2];
+                [enc setTexture:motion[1] atIndex:3];
+                [enc setTexture:out[i] atIndex:4];
+                [enc setBytes:phase length:sizeof(phase) atIndex:0];
+                [enc setBytes:size length:sizeof(size) atIndex:1];
+                run(enc, d->synthesize, layout.planes[i].width, layout.planes[i].height);
+            }
+            result.push_back(std::move(frame));
+        }
+        [cmd commit];
+        [cmd waitUntilCompleted];
+        if (cmd.status != MTLCommandBufferStatusCompleted) {
+            qWarning() << "Metal interpolation failed:" << QString::fromNSString(cmd.error.localizedDescription);
+            return {};
+        }
+        return result;
+    }
+}
