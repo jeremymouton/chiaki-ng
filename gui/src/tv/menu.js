@@ -59,11 +59,12 @@ let lastPictureControl = "";
 let hiddenPanel = null;
 window.tvRememberPanel = function () {
     const field = main.querySelector("input[data-key=number]");
-    hiddenPanel = { focus: lastPictureControl, scroll: main.querySelector(".dock-body")?.scrollTop || 0,
+    hiddenPanel = { focus: lastPictureControl, panelScroll: main.scrollTop, scroll: main.querySelector(".dock-body")?.scrollTop || 0,
         number: field?.value };
 };
 window.tvRestorePanel = function () {
     if (!hiddenPanel || state?.screen !== "picture") return;
+    main.scrollTop = hiddenPanel.panelScroll;
     const body = main.querySelector(".dock-body");
     if (body) body.scrollTop = hiddenPanel.scroll;
     const field = main.querySelector("input[data-key=number]");
@@ -345,12 +346,14 @@ function leaveSample(keep) {
     if (keep) setValue("pictureDetail", sampleTrial);
     route("settings", "sample");
 }
+function setDividerPosition(range, value) {
+    range.value = value;
+    range.style.setProperty("--original", value + "%");
+    range.setAttribute("aria-valuetext", value + "% original, " + (100 - value) + "% filtered");
+}
 function updateDivider(value, sample) {
     const range = document.querySelector('[data-key="divider"]');
-    if (range && value >= 0) {
-        range.value = value;
-        range.setAttribute("aria-valuetext", value + "% original, " + (100 - value) + "% filtered");
-    }
+    if (range && value >= 0) setDividerPosition(range, value);
     if (sample) {
         sampleFrame.style.setProperty("--split", Math.max(0, value) + "%");
         sampleFrame.querySelector(".sample-original").hidden = value < 0;
@@ -380,10 +383,13 @@ function comparisonControls(container, actions, sample) {
     const value = sample ? sampleSplit : state.split;
     const enabled = value >= 0;
     const change = (percent) => sample ? setSampleSplit(percent) : send("split", { value: percent });
-    const toggle = button("Compare filters", "split", "soft", () => {
+    const toggle = button("Compare", "split", "soft split-toggle", () => {
         pendingFocus = enabled ? "split" : "divider";
         change(enabled ? -1 : 50);
     });
+    toggle.prepend(icon("compare"));
+    toggle.setAttribute("aria-label", "Compare filters");
+    toggle.title = enabled ? "Turn off filter comparison" : "Compare original and filtered picture";
     toggle.setAttribute("aria-pressed", String(enabled));
     actions.prepend(toggle);
     if (!enabled) return;
@@ -393,10 +399,9 @@ function comparisonControls(container, actions, sample) {
     range.min = 0;
     range.max = 100;
     range.step = 1;
-    range.value = value;
     range.dataset.key = "divider";
     range.setAttribute("aria-label", "Original and filtered divider");
-    range.setAttribute("aria-valuetext", value + "% original, " + (100 - value) + "% filtered");
+    setDividerPosition(range, value);
     range.oninput = () => {
         const percent = Number(range.value);
         updateDivider(percent, sample);
@@ -405,8 +410,10 @@ function comparisonControls(container, actions, sample) {
     row.append(el("span", "", "Original"), range, el("span", "", "Filtered"));
     if (!sample) {
         const tools = el("div", "lens-tools");
-        const lens = button("Magnify 3×", "lens", "soft", () =>
-            send("lens", { value: state.lens ? 0 : 1 }));
+        const lens = button("Magnify 3×", "lens", "soft", () => {
+            pendingFocus = "lens";
+            send("lens", { value: state.lens ? 0 : 1 });
+        });
         lens.setAttribute("aria-pressed", String(!!state.lens));
         tools.append(lens);
         if (state.lens) {
@@ -615,7 +622,9 @@ function section() {
                     pendingFocus = "motion-picker";
                     render();
                 });
-                toggle.lastChild.textContent = state.motion.target ? state.motion.target + " fps" : "Off";
+                toggle.lastChild.textContent = motionSummary();
+                toggle.lastChild.append(icon("next"));
+                toggle.classList.add("motion-disclosure");
                 toggle.setAttribute("aria-expanded", String(motionOpen));
                 list.append(toggle);
                 if (motionOpen) list.append(motionChoices());
@@ -767,31 +776,56 @@ function cycleMotion(step) {
     send("frameMethod", { value: (method + step + methods.length) % methods.length });
 }
 
+function motionSummary() {
+    const { target, methods, method } = state.motion;
+    return target ? target + " fps · " + methods[method] : "Off";
+}
+
 function motionChoices() {
     const motion = state.motion;
     const panel = el("div", "motionChoices");
-    const choices = el("div", "presets");
-    choices.setAttribute("role", "group");
-    choices.setAttribute("aria-label", "Frame generation target");
+    const fields = el("div", "motion-fields");
+    const target = el("fieldset");
+    const targetLabel = el("legend", "", "Target FPS");
+    if (motion.display) targetLabel.append(el("span", "display-rate", motion.display + " Hz display"));
+    const choices = el("div", "motion-rates");
     for (const value of [0, 60, 90, 120, 240]) {
-        const b = button(value ? value + " fps" : "Off", "motion-" + value, "chip", () =>
+        const b = button(value ? String(value) : "Off", "motion-" + value, "", () =>
             send("frameGeneration", { value }),
         );
+        if (value) b.setAttribute("aria-label", value + " fps");
         b.setAttribute("aria-pressed", String(motion.target === value));
         choices.append(b);
     }
-    const method = button("Method · " + motion.methods[motion.method] + "  ↻", "motion-method", "soft", () => cycleMotion(1));
-    method.setAttribute("aria-label", "Frame generation method: " + motion.methods[motion.method] + ". Activate for next method.");
+    let rateNote = "For 30 fps games · Adds about 40 ms of delay";
+    if (motion.status) rateNote = motion.status;
+    else if (motion.target && !motion.rate) rateNote = "Using source frames.";
+    else if (motion.target > motion.rate) rateNote = "Limited to " + motion.rate + " fps · About 40 ms delay";
+    target.append(targetLabel, choices, el("p", "motion-note", rateNote));
+
+    const technique = el("fieldset");
+    const selector = el("div", "motion-method");
+    const previous = button("", "motion-method-prev", "", () => cycleMotion(-1));
+    const method = button(motion.methods[motion.method], "motion-method", "", () => cycleMotion(1));
+    previous.append(icon("back"));
+    method.append(icon("next"));
+    previous.setAttribute("aria-label", "Previous method. Current method: " + motion.methods[motion.method]);
+    method.setAttribute("aria-label", motion.methods[motion.method] + ". Next method");
+    previous.title = "Previous method";
+    method.title = "Next method";
+    previous.setAttribute("aria-describedby", "motion-note");
+    method.setAttribute("aria-describedby", "motion-note");
+    selector.append(previous, method);
     const notes = [
-        "Moves objects independently. Fine edges can warp.",
-        "Moves the whole frame with the camera. Independent movement keeps its source cadence.",
-        "Blends adjacent frames. Fast movement can leave a double image.",
+        "Smooths moving objects. Fine edges can warp.",
+        "Smooths camera pans. Characters can still judder.",
+        "Blends frames. Fast motion can appear doubled.",
     ];
-    const status = motion.status || (motion.target
-        ? motion.rate ? "Output target " + motion.rate + " fps" : "Using source frames"
-        : "Off");
-    panel.append(choices, method, el("p", "desc", notes[motion.method]), el("p", "desc liveNote", status + " · Display " + motion.display + " Hz"),
-        el("p", "desc", "Smooths 30 fps games. Adds about 40 ms of video delay."));
+    const note = el("p", "motion-note", notes[motion.method]);
+    note.id = "motion-note";
+    technique.append(el("legend", "", "Method"), selector, note);
+    fields.append(target, technique);
+    panel.append(fields);
     return panel;
 }
 function openLive(tab, opener, focus) {
@@ -845,7 +879,7 @@ function live() {
         tools.append(detail, liveLink("Picture preset", "preset", presets[state.trial], "trial-" + state.trial));
         if (state.motion)
             tools.append(liveLink("Frame generation", "motion",
-                state.motion.target ? state.motion.target + " fps" : "Off", "motion-" + state.motion.target));
+                motionSummary(), "motion-" + state.motion.target));
         body.append(tools);
     } else if (liveTab === "settings") {
         const links = el("div", "dock-links");
@@ -1003,6 +1037,7 @@ function render() {
     const active = document.activeElement,
         previous = active?.dataset.key,
         beforeScroll = window.scrollY,
+        panelScroll = main.scrollTop,
         liveScroll = main.querySelector(".dock-body")?.scrollTop || 0;
     const selection =
         active?.tagName === "INPUT" && ["text", "password"].includes(active.type)
@@ -1067,8 +1102,10 @@ function render() {
                   : page === "home"
                     ? "connect"
                     : "back";
-    if (!pendingFocus && !screenChange && liveScroll && main.querySelector(".dock-body"))
+    if (!pendingFocus && !screenChange && state.screen === "picture") {
+        main.scrollTop = panelScroll;
         main.querySelector(".dock-body").scrollTop = liveScroll;
+    }
     const target = pendingFocus || (screenChange ? "" : previous) || nativeReturnFocus || fallback;
     if (!focusKey(target)) {
         const opposite = { "detail-more": "detail-less", "detail-less": "detail-more" }[target];
@@ -1169,7 +1206,7 @@ window.tvNavigate = function (key, input = "directional") {
     const dir = key.slice(5),
         horizontal = dir === "Left" || dir === "Right",
         sign = dir === "Left" || dir === "Up" ? -1 : 1;
-    if (horizontal && cur?.dataset.key === "motion-method") {
+    if (horizontal && cur?.closest(".motion-method")) {
         cycleMotion(sign);
         return;
     }

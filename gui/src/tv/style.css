@@ -575,8 +575,54 @@
     .livehead .desc { font-size: 0.86rem; }
     .liveactions { border-top: 1px solid var(--color-line); margin-top: 0.65rem; padding-top: 0.55rem; }
     .liveactions .primary { margin-left: auto; min-width: 4.4em; }
-    .motionChoices { @apply grid gap-2 py-2; }
-    .liveNote { margin: 0.6rem 0; }
+    .motionChoices { container-type: inline-size; }
+    .motion-disclosure .end { display: inline-flex; align-items: center; gap: 0.5rem; }
+    .motion-disclosure .glyph { width: 0.95rem; transform: rotate(90deg); }
+    .motion-disclosure[aria-expanded="true"] .glyph { transform: rotate(-90deg); }
+    .motion-fields { display: grid; gap: 0.8rem 1.5rem; padding: 0.25rem 0.15rem; }
+    .motion-fields fieldset { min-width: 0; }
+    .motion-fields legend {
+        width: 100%;
+        margin-bottom: 0.3rem;
+        font-size: 0.92rem;
+        font-weight: 650;
+    }
+    .display-rate { float: right; color: var(--color-muted); font-weight: 450; }
+    .motion-rates, .motion-method {
+        display: grid;
+        padding: 2px;
+        border: 1px solid var(--color-line);
+        border-radius: 0.7rem;
+        background: var(--color-panel);
+    }
+    .motion-rates { grid-template-columns: repeat(5, minmax(44px, 1fr)); }
+    .motion-method { grid-template-columns: 44px 1fr; }
+    .motion-rates button, .motion-method button {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 0.5rem;
+        min-height: max(44px, 2.7rem);
+        font-weight: 600;
+    }
+    .motion-rates button { font-variant-numeric: tabular-nums; }
+    .motion-rates [aria-pressed="true"], .motion-rates [aria-pressed="true"]:hover:enabled {
+        background: var(--color-accent);
+        color: #17172a;
+    }
+    .motion-method button:last-child { display: grid; grid-template-columns: 1fr 44px; text-align: center; }
+    .motion-method .glyph { justify-self: center; color: var(--color-accent); width: 0.95rem; }
+    .motion-note {
+        margin-top: 0.3rem;
+        color: var(--color-muted);
+        font-size: 0.875rem;
+        line-height: 1.3;
+    }
+    .list .motionChoices { padding: 0.65rem 0 1rem; }
+    @container (min-width: 36rem) {
+        .motion-fields { grid-template-columns: 1fr 1fr; }
+    }
+    .live .motion-fields { padding-block: 0; }
     body.live {
         display: block;
         min-height: 0;
@@ -655,6 +701,7 @@
     .hud-switch[aria-pressed="true"] .hud-light { background: #a4e3bb; }
     .dock-foot { flex-wrap: wrap; border-top: 1px solid var(--color-line); padding-top: 0.28rem; }
     .dock-foot .primary { margin-left: auto; }
+    .split-toggle[aria-pressed="true"] .glyph { color: var(--color-accent); }
     .dock-foot [data-key="tools"] { margin-left: auto; }
     .dock-groups { @apply flex flex-wrap; gap: 0.4rem; }
     .inspect-controls, .lens-tools { display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; }
@@ -665,25 +712,30 @@
     .dock-body .editor { max-width: none; margin: 0; padding: 0; }
     .dock-body .row, .dock-body .option { padding-block: 0.45rem; min-height: 44px; }
     .dock-body .desc { margin: 0.3rem 0; font-size: 0.88rem; }
+    @media (min-width: 600px) {
+        .live #content:has(.motionChoices) { gap: 0.15rem; padding-block: 0.35rem; }
+    }
     @media (max-width: 540px) {
         .inspect-controls, .lens-tools { flex-wrap: nowrap; gap: 0.25rem; }
         .live .inspect-controls .comparison-range { flex: 1 1 0; gap: 0.25rem; }
         .inspect-controls .comparison-range input { min-width: 1rem; }
+        .inspect-controls.magnifying { flex-direction: column; align-items: stretch; }
+        .live .inspect-controls.magnifying .comparison-range { flex: none; }
+        .magnifying .lens-tools { flex-wrap: wrap; justify-content: space-between; }
         .lens-tools button { padding-inline: 0.45rem; font-size: 0.85rem; }
         .dock-foot { gap: 0.25rem; }
+        .dock-foot button { padding-inline: 0.55rem; }
+        .dock-foot .split-toggle .glyph { display: none; }
         .dock-foot .quiet { padding-inline: 0.45rem; }
         .dock-head { flex-wrap: wrap; }
-        .dock-head h1 { flex: 1 1 6ch; overflow-wrap: anywhere; }
+        .dock-head h1 { flex: 1 1 min-content; overflow-wrap: normal; }
+        .live:not(.side) #content { scrollbar-width: thin; }
+        .live:not(.side) .dock-body { flex: none; overflow: visible; }
         .quick-picture { grid-template-columns: 1fr 1fr; grid-auto-flow: row; }
         .quick-detail { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: space-between; }
         .dock-links { grid-auto-flow: row; }
         .quick-picture .live-link { min-height: 50px; }
         .live #content { padding: 0.45rem 0.7rem; }
-    }
-    @media (max-width: 440px) {
-        .inspect-controls.magnifying .comparison-range span {
-            position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
-        }
     }
     .filter-def {
         position: absolute;
@@ -713,9 +765,30 @@
     .comparison-range input {
         flex: 1;
         min-width: 3rem;
-        height: 2.4rem;
-        accent-color: var(--color-accent);
+        appearance: none;
+        min-height: 44px;
+        background: transparent;
         cursor: ew-resize;
+    }
+    .comparison-range input::-webkit-slider-runnable-track {
+        height: 6px;
+        border-radius: 4px;
+        background: linear-gradient(to right, #74768a var(--original), var(--color-accent) var(--original));
+    }
+    .comparison-range input::-webkit-slider-thumb {
+        appearance: none;
+        width: 26px;
+        height: 20px;
+        margin-top: -7px;
+        border-radius: 6px;
+        border: 1px solid #151521;
+        background: linear-gradient(90deg, transparent 38%, #5c5d73 38% 44%, transparent 44% 56%, #5c5d73 56% 62%, transparent 62%) center / 100% 8px no-repeat, #f6f6fc;
+    }
+    .comparison-range span:last-child { color: var(--color-accent); }
+    @media (forced-colors: active) {
+        .comparison-range input, .comparison-range input::-webkit-slider-thumb { appearance: auto; }
+        .comparison-range input::-webkit-slider-runnable-track { background: ButtonText; }
+        .motion-rates [aria-pressed="true"] { box-shadow: inset 0 0 0 2px Highlight; border: 2px solid Highlight; }
     }
     #sample-frame .sample-original {
         position: absolute;
