@@ -52,6 +52,18 @@ struct MetalFrames::Impl {
     id<MTLComputePipelineState> estimate = nil, propagate = nil, assess = nil, refine = nil, synthesize = nil;
     id<MTLComputePipelineState> camera = nil, wholeFrame = nil;
     bool attempted = false;
+    // The command buffer completes before interpolate() returns, so working textures can be
+    // reused by the next pair of the same size.
+    Textures inputs[2] {};
+    std::array<id<MTLTexture>, 6> fields {};
+
+    id<MTLTexture> reuse(id<MTLTexture> __strong& slot, MTLTextureDescriptor* desc)
+    {
+        if (!slot || slot.width != desc.width || slot.height != desc.height || slot.pixelFormat != desc.pixelFormat
+            || slot.mipmapLevelCount != desc.mipmapLevelCount)
+            slot = [device newTextureWithDescriptor:desc];
+        return slot;
+    }
 
     bool prepare()
     {
@@ -83,8 +95,9 @@ struct MetalFrames::Impl {
             qWarning() << "Frame interpolation:" << QString::fromNSString(error.localizedDescription);
         return estimate && propagate && assess && refine && synthesize && queue;
     }
-    bool upload(const AVFrame* f, const Layout& layout, Textures& out, id<MTLCommandBuffer> cmd)
+    bool upload(const AVFrame* f, const Layout& layout, int which, id<MTLCommandBuffer> cmd)
     {
+        Textures& out = inputs[which];
         for (int i = 0; i < layout.count; ++i) {
             const auto& p = layout.planes[i];
             if (!f->data[i] || f->linesize[i] < p.stride)
@@ -95,8 +108,7 @@ struct MetalFrames::Impl {
                                                                        mipmapped:i == 0];
             desc.storageMode = MTLStorageModeShared;
             desc.usage = MTLTextureUsageShaderRead;
-            out[i] = [device newTextureWithDescriptor:desc];
-            if (!out[i])
+            if (!reuse(out[i], desc))
                 return false;
             [out[i] replaceRegion:MTLRegionMake2D(0, 0, p.width, p.height)
                       mipmapLevel:0
@@ -119,7 +131,7 @@ struct MetalFrames::Impl {
         desc.usage = MTLTextureUsageShaderWrite | MTLTextureUsageShaderRead;
         desc.storageMode = MTLStorageModePrivate;
         for (int n = 0; n < 2; n++) {
-            motion[n] = [device newTextureWithDescriptor:desc];
+            motion[n] = reuse(fields[n], desc);
             if (!motion[n])
                 return false;
             auto enc = [cmd computeCommandEncoder];
@@ -128,7 +140,7 @@ struct MetalFrames::Impl {
             [enc setTexture:motion[n] atIndex:2];
             [enc setBytes:&layout.lumaScale length:sizeof(float) atIndex:0];
             run(enc, estimate, cols, rows);
-            auto coherent = [device newTextureWithDescriptor:desc];
+            auto coherent = reuse(fields[2 + n], desc);
             if (!coherent) return false;
             enc = [cmd computeCommandEncoder];
             [enc setTexture:n ? b[0] : a[0] atIndex:0];
@@ -143,7 +155,7 @@ struct MetalFrames::Impl {
         desc.width = fineCols;
         desc.height = fineRows;
         for (int n = 0; n < 2; ++n) {
-            auto refined = [device newTextureWithDescriptor:desc];
+            auto refined = reuse(fields[4 + n], desc);
             if (!refined)
                 return false;
             auto enc = [cmd computeCommandEncoder];
@@ -248,10 +260,11 @@ std::vector<VideoFrameRef> MetalFrames::interpolate(
             || multiplier > 8 || !validFrameGenerationMethod(int(method)) || !d->prepare())
             return {};
         Layout layout(current.get());
-        Textures a {}, b {};
         auto cmd = [d->queue commandBuffer];
-        if (!cmd || !d->upload(previous.get(), layout, a, cmd) || !d->upload(current.get(), layout, b, cmd))
+        if (!cmd || !d->upload(previous.get(), layout, 0, cmd) || !d->upload(current.get(), layout, 1, cmd))
             return {};
+        const Textures& a = d->inputs[0];
+        const Textures& b = d->inputs[1];
         std::array<id<MTLTexture>, 2> motion {};
         id<MTLBuffer> cameraMotion = nil;
         id<MTLBuffer> holdLocal = nil;
