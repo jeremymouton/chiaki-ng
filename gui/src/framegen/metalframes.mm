@@ -49,14 +49,14 @@ void run(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> kerne
 struct MetalFrames::Impl {
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
-    id<MTLComputePipelineState> estimate = nil, refine = nil, synthesize = nil;
+    id<MTLComputePipelineState> estimate = nil, propagate = nil, assess = nil, refine = nil, synthesize = nil;
     id<MTLComputePipelineState> camera = nil, wholeFrame = nil;
     bool attempted = false;
 
     bool prepare()
     {
         if (attempted)
-            return synthesize && refine && estimate && queue;
+            return synthesize && refine && assess && propagate && estimate && queue;
         attempted = true;
         device = MTLCreateSystemDefaultDevice();
         QFile file(":/framegen/motion.metal");
@@ -70,6 +70,9 @@ struct MetalFrames::Impl {
                                                              error:&error];
             refine = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"refine"]
                                                            error:&error];
+            propagate = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"propagate"]
+                                                              error:&error];
+            assess = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"assessMotion"] error:&error];
             synthesize = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"synthesize"]
                                                                error:&error];
             camera = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"cameraMotion"] error:&error];
@@ -78,7 +81,7 @@ struct MetalFrames::Impl {
         }
         if (error)
             qWarning() << "Frame interpolation:" << QString::fromNSString(error.localizedDescription);
-        return estimate && refine && synthesize && queue;
+        return estimate && propagate && assess && refine && synthesize && queue;
     }
     bool upload(const AVFrame* f, const Layout& layout, Textures& out, id<MTLCommandBuffer> cmd)
     {
@@ -125,6 +128,16 @@ struct MetalFrames::Impl {
             [enc setTexture:motion[n] atIndex:2];
             [enc setBytes:&layout.lumaScale length:sizeof(float) atIndex:0];
             run(enc, estimate, cols, rows);
+            auto coherent = [device newTextureWithDescriptor:desc];
+            if (!coherent) return false;
+            enc = [cmd computeCommandEncoder];
+            [enc setTexture:n ? b[0] : a[0] atIndex:0];
+            [enc setTexture:n ? a[0] : b[0] atIndex:1];
+            [enc setTexture:motion[n] atIndex:2];
+            [enc setTexture:coherent atIndex:3];
+            [enc setBytes:&layout.lumaScale length:sizeof(float) atIndex:0];
+            run(enc, propagate, cols, rows);
+            motion[n] = coherent;
         }
         const int fineCols = (width + 3) / 4, fineRows = (height + 3) / 4;
         desc.width = fineCols;
@@ -241,10 +254,21 @@ std::vector<VideoFrameRef> MetalFrames::interpolate(
             return {};
         std::array<id<MTLTexture>, 2> motion {};
         id<MTLBuffer> cameraMotion = nil;
+        id<MTLBuffer> holdLocal = nil;
         const bool local = method == FrameGenerationMethod::Motion;
         if (local) {
             if (!d->motionFields(cmd, layout, current->width, current->height, a, b, motion))
                 return {};
+            holdLocal = [d->device newBufferWithLength:sizeof(uint32_t) options:MTLResourceStorageModeShared];
+            if (!holdLocal) return {};
+            auto enc = [cmd computeCommandEncoder];
+            [enc setTexture:a[0] atIndex:0];
+            [enc setTexture:b[0] atIndex:1];
+            [enc setTexture:motion[0] atIndex:2];
+            [enc setTexture:motion[1] atIndex:3];
+            [enc setBuffer:holdLocal offset:0 atIndex:0];
+            [enc setBytes:&layout.lumaScale length:sizeof(float) atIndex:1];
+            run(enc, d->assess, 8, 8);
         } else {
             if (!d->camera || !d->wholeFrame) return {};
             cameraMotion = [d->device newBufferWithLength:4 * sizeof(float) options:MTLResourceStorageModeShared];
@@ -264,7 +288,7 @@ std::vector<VideoFrameRef> MetalFrames::interpolate(
             auto frame = d->output(current.get(), layout, out);
             if (!frame)
                 return {};
-            float phase[] = { float(k) / multiplier, layout.quantum };
+            float phase[] = { float(k) / multiplier, layout.quantum, layout.lumaScale };
             for (int i = 0; i < layout.count; ++i) {
                 auto enc = [cmd computeCommandEncoder];
                 [enc setTexture:a[i] atIndex:0];
@@ -272,6 +296,9 @@ std::vector<VideoFrameRef> MetalFrames::interpolate(
                 if (local) {
                     [enc setTexture:motion[0] atIndex:2];
                     [enc setTexture:motion[1] atIndex:3];
+                    [enc setTexture:a[0] atIndex:5];
+                    [enc setTexture:b[0] atIndex:6];
+                    [enc setBuffer:holdLocal offset:0 atIndex:2];
                 } else {
                     [enc setBuffer:cameraMotion offset:0 atIndex:2];
                 }
@@ -288,13 +315,15 @@ std::vector<VideoFrameRef> MetalFrames::interpolate(
             qWarning() << "Metal interpolation failed:" << QString::fromNSString(cmd.error.localizedDescription);
             return {};
         }
+        bool hold = holdLocal && *static_cast<const uint32_t *>(holdLocal.contents);
         if (cameraMotion) {
             const auto *decision = static_cast<const float *>(cameraMotion.contents);
-            // The scheduler can keep native cadence when the whole-frame method holds its sources.
-            if (decision[0] == 0 && decision[1] == 0 && decision[2] == 0) {
-                for (int k = 1; k < multiplier; ++k)
-                    result[k - 1] = 2 * k < multiplier ? previous : current;
-            }
+            hold = decision[0] == 0 && decision[1] == 0 && decision[2] == 0;
+        }
+        // Returning the original references lets the scheduler keep native cadence on a hold.
+        if (hold) {
+            for (int k = 1; k < multiplier; ++k)
+                result[k - 1] = 2 * k < multiplier ? previous : current;
         }
         return result;
     }

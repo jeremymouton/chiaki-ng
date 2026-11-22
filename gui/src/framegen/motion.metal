@@ -76,6 +76,81 @@ kernel void estimate(texture2d<float, access::sample> reference [[texture(0)]],
 
 constexpr sampler nearestSampler(coord::normalized, address::clamp_to_edge, filter::nearest);
 
+// Match the central patch first. The wider neighborhood breaks ties on repeated texture.
+float contextError(texture2d<float, access::sample> other, float2 center, float2 size, float scale,
+                   thread const float *inner, thread const float *outer)
+{
+    float error = 0;
+    for (int j = 0; j < 9; ++j) {
+        float2 offset(j % 3 - 1, j / 3 - 1);
+        float nearValue = other.sample(linearSampler, (center + 4 * offset) / size, level(1)).r;
+        float farValue = other.sample(linearSampler, (center + 18 * offset) / size, level(2)).r;
+        error += abs(inner[j] - nearValue) * scale + 0.45f * min(abs(outer[j] - farValue) * scale, 0.12f);
+    }
+    return error / 9;
+}
+
+kernel void propagate(texture2d<float, access::sample> reference [[texture(0)]],
+                      texture2d<float, access::sample> other [[texture(1)]],
+                      texture2d<float, access::read> coarse [[texture(2)]],
+                      texture2d<float, access::write> out [[texture(3)]], constant float &scale [[buffer(0)]],
+                      uint2 gid [[thread_position_in_grid]])
+{
+    if (gid.x >= out.get_width() || gid.y >= out.get_height()) return;
+    float2 size(reference.get_width(), reference.get_height());
+    float2 center = (float2(gid) + 0.5f) * tile;
+    int2 last = int2(out.get_width(), out.get_height()) - 1;
+    const int2 offsets[] = {int2(0), int2(-1,0), int2(1,0), int2(0,-1), int2(0,1),
+                            int2(-1,-1), int2(1,-1), int2(-1,1), int2(1,1),
+                            int2(-2,0), int2(2,0), int2(0,-2), int2(0,2)};
+    float2 candidates[13];
+    float referencePatch[9], surround[9];
+    for (int j = 0; j < 9; ++j) {
+        float2 offset(j % 3 - 1, j / 3 - 1);
+        referencePatch[j] = reference.sample(linearSampler, (center + 4 * offset) / size, level(1)).r;
+        surround[j] = reference.sample(linearSampler, (center + 18 * offset) / size, level(2)).r;
+    }
+    float bestCost = 1e5f;
+    float2 best = 0;
+    int count = 0;
+    for (int k = 0; k < 13; ++k) {
+        float2 v = coarse.read(uint2(clamp(int2(gid) + offsets[k], int2(0), last))).xy;
+        bool seen = false;
+        for (int n = 0; n < count; ++n) seen |= all(candidates[n] == v);
+        if (seen) continue;
+        candidates[count++] = v;
+        float cost = contextError(other, center + v, size, scale, referencePatch, surround)
+            + length(float2(offsets[k])) * 0.0006f;
+        if (cost < bestCost) {
+            bestCost = cost;
+            best = v;
+        }
+    }
+    if (bestCost > 0.004f) {
+        for (int k = 0; k < 49; ++k) {
+            float2 v = 8 * float2(k % 7 - 3, k / 7 - 3);
+            float cost = contextError(other, center + v, size, scale, referencePatch, surround);
+            if (cost + 0.0002f < bestCost) {
+                bestCost = cost;
+                best = v;
+            }
+        }
+    }
+    for (int step = 4; step >= 1 && bestCost > 0.001f; step /= 2) {
+        float2 seed = best;
+        for (int k = 0; k < 9; ++k) {
+            if (k == 4) continue;
+            float2 v = seed + step * float2(k % 3 - 1, k / 3 - 1);
+            float cost = contextError(other, center + v, size, scale, referencePatch, surround);
+            if (cost + 0.0002f < bestCost) {
+                bestCost = cost;
+                best = v;
+            }
+        }
+    }
+    out.write(float4(best, coarse.read(gid).xy), gid);
+}
+
 kernel void refine(texture2d<float, access::sample> reference [[texture(0)]],
                    texture2d<float, access::sample> other [[texture(1)]],
                    texture2d<float, access::read> coarse [[texture(2)]],
@@ -88,33 +163,80 @@ kernel void refine(texture2d<float, access::sample> reference [[texture(0)]],
     float2 size(reference.get_width(), reference.get_height());
     int2 cell = int2(center) / tile;
     int2 last = int2(coarse.get_width(), coarse.get_height()) - 1;
-    float samples[5];
-    const float2 offsets[] = { float2(0), float2(-2, 0), float2(2, 0), float2(0, -2), float2(0, 2) };
-    for (int j = 0; j < 5; ++j)
-        samples[j] = reference.sample(linearSampler, (center + offsets[j]) / size, level(0)).r;
+    const float2 offsets[] = { float2(0), float2(-2,0), float2(2,0), float2(0,-2), float2(0,2),
+                              float2(-10,-5), float2(10,5), float2(-5,10), float2(5,-10) };
+    float samples[9];
+    for (int j = 0; j < 9; ++j)
+        samples[j] = reference.sample(linearSampler, (center + offsets[j]) / size, level(j < 5 ? 0 : 2)).r;
     float bestCost = 1e5f;
     float3 best = 0;
+    const int2 neighbors[] = { int2(0), int2(0,-1), int2(1,-1), int2(-1,0), int2(-1,-1),
+                               int2(1,0), int2(-1,1), int2(0,1), int2(1,1) };
     float2 base = coarse.read(uint2(cell)).xy;
-    // At an object boundary the nearby blocks can belong to different surfaces.
-    // Score their actual displacements on this smaller patch, including a stationary candidate for HUDs.
-    const int2 neighbors[] = { int2(0),    int2(0, -1), int2(1, -1), int2(-1, 0), int2(-1, -1),
-                               int2(1, 0), int2(-1, 1), int2(0, 1),  int2(1, 1),  int2(0) };
-    for (int k = 0; k < 10; ++k) {
-        int2 block = clamp(cell + neighbors[k], int2(0), last);
-        float2 v = k == 9 ? float2(0) : coarse.read(uint2(block)).xy;
-        if (k && all(v == base))
-            continue;
-        float error = 0;
-        for (int j = 0; j < 5; ++j)
-            error += abs(samples[j] - other.sample(linearSampler, (center + offsets[j] + v) / size, level(0)).r);
-        error *= lumaScale / 5;
-        float cost = error + length(center - (float2(block) + 0.5f) * tile) * 0.00045f;
+    for (int k = 0; k < 19; ++k) {
+        int2 block = clamp(cell + neighbors[k % 9], int2(0), last);
+        float4 pair = coarse.read(uint2(block));
+        float2 v = k == 18 ? float2(0) : k < 9 ? pair.xy : pair.zw;
+        if ((k && all(v == base)) || (k >= 9 && k < 18 && all(v == pair.xy))) continue;
+        float local = 0, context = 0;
+        for (int j = 0; j < 9; ++j) {
+            float val = other.sample(linearSampler, (center + offsets[j] + v) / size, level(j < 5 ? 0 : 2)).r;
+            float error = abs(samples[j] - val) * lumaScale;
+            if (j < 5)
+                local += error;
+            else
+                context += min(error, 0.12f);
+        }
+        local /= 5;
+        float cost = local + 0.16f * context + length(center - (float2(block) + 0.5f) * tile) * 0.00025f;
         if (cost < bestCost) {
-            best = float3(v, error);
+            best = float3(v, local);
             bestCost = cost;
         }
     }
     out.write(float4(best, 1), gid);
+}
+
+// A rapid turn can exceed the search range across most of the frame. Check both
+// motion directions before allowing any generated phase from this pair on screen.
+kernel void assessMotion(texture2d<float, access::sample> a [[texture(0)]],
+                         texture2d<float, access::sample> b [[texture(1)]],
+                         texture2d<float, access::sample> forward [[texture(2)]],
+                         texture2d<float, access::sample> backward [[texture(3)]],
+                         device uint &hold [[buffer(0)]], constant float &scale [[buffer(1)]],
+                         uint lane [[thread_index_in_threadgroup]])
+{
+    threadgroup uint rejected[64];
+    threadgroup float changes[64];
+    float2 size(a.get_width(), a.get_height());
+    float2 grid = float2(forward.get_width(), forward.get_height()) * fineTile;
+    uint count = 0;
+    float change = 0;
+    for (uint i = lane; i < 256; i += 64) {
+        float2 p = (float2(i % 16, i / 16) + 0.5f) * size / 16;
+        float3 f = forward.sample(nearestSampler, p / grid).xyz;
+        float2 mapped = p + f.xy;
+        float3 r = backward.sample(nearestSampler, mapped / grid).xyz;
+        float original = a.sample(linearSampler, p / size, level(1)).r;
+        change += min(abs(original - b.sample(linearSampler, p / size, level(1)).r) * scale, 0.15f);
+        float residual = abs(original
+                             - b.sample(linearSampler, mapped / size, level(1)).r) * scale;
+        count += any(mapped < 0) || any(mapped >= size) || length(f.xy + r.xy) > 4
+            || residual > 0.07f || f.z > 0.06f;
+    }
+    rejected[lane] = count;
+    changes[lane] = change;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (lane == 0) {
+        uint total = 0;
+        float totalChange = 0;
+        for (uint i = 0; i < 64; ++i) {
+            total += rejected[i];
+            totalChange += changes[i];
+        }
+        // A textured moving subject can legitimately disagree over part of the screen.
+        hold = total >= 210 && totalChange / 256 > 0.035f;
+    }
 }
 
 float4 samplePicture(texture2d<float, access::sample> picture, float2 uv, float2 lumaSize)
@@ -150,15 +272,18 @@ float4 samplePicture(texture2d<float, access::sample> picture, float2 uv, float2
 struct Phase {
     float t;
     float quantum;
+    float lumaScale;
 };
 kernel void synthesize(texture2d<float, access::sample> a [[texture(0)]],
                        texture2d<float, access::sample> b [[texture(1)]],
                        texture2d<float, access::sample> forward [[texture(2)]],
                        texture2d<float, access::sample> backward [[texture(3)]],
-                       texture2d<float, access::write> out [[texture(4)]], constant Phase &phase [[buffer(0)]],
-                       constant float2 &lumaSize [[buffer(1)]], uint2 gid [[thread_position_in_grid]])
+                       texture2d<float, access::write> out [[texture(4)]], texture2d<float, access::sample> lumaA [[texture(5)]],
+                       texture2d<float, access::sample> lumaB [[texture(6)]], constant Phase &phase [[buffer(0)]],
+                       constant float2 &lumaSize [[buffer(1)]], constant uint &hold [[buffer(2)]],
+                       uint2 gid [[thread_position_in_grid]])
 {
-    if (gid.x >= out.get_width() || gid.y >= out.get_height())
+    if (hold || gid.x >= out.get_width() || gid.y >= out.get_height())
         return;
     float2 uv = (float2(gid) + 0.5f) / float2(out.get_width(), out.get_height());
     float2 gridSize = float2(forward.get_width(), forward.get_height()) * fineTile;
@@ -178,19 +303,46 @@ kernel void synthesize(texture2d<float, access::sample> a [[texture(0)]],
         float4 ca = samplePicture(a, uv - f.xy * t / lumaSize, lumaSize);
         float4 cb = samplePicture(b, uv - r.xy * (1 - t) / lumaSize, lumaSize);
         if (length(f.xy + r.xy) <= 1.0f) {
-            color = mix(ca, cb, t);
+            // Preserve fine texture when two apparently consistent vectors land on
+            // different detail. Use the same luma decision for every color plane.
+            float alignedA = lumaA.sample(linearSampler, uv - f.xy * t / lumaSize, level(0)).r;
+            float alignedB = lumaB.sample(linearSampler, uv - r.xy * (1 - t) / lumaSize, level(0)).r;
+            float mismatch = abs(alignedA - alignedB) * phase.lumaScale;
+            color = mismatch > 0.012f ? (t < 0.5f ? ca : cb) : mix(ca, cb, t);
         } else {
             // At an occlusion, use the source whose motion maps back to the same surface.
             float2 fr = backward.sample(nearestSampler, sourceA + f.xy / gridSize).xy;
             float2 rf = forward.sample(nearestSampler, sourceB + r.xy / gridSize).xy;
             float costA = length(f.xy + fr) + length(f.xy - forward.sample(nearestSampler, sourceA).xy) + f.z * 32;
             float costB = length(r.xy + rf) + length(r.xy - backward.sample(nearestSampler, sourceB).xy) + r.z * 32;
-            color = costA + t < costB + (1 - t) ? ca : cb;
+            float2 va = f.xy / lumaSize, vb = -r.xy / lumaSize;
+            float2 a1 = uv - t * va, b1 = uv + (1 - t) * va;
+            float2 a2 = uv - t * vb, b2 = uv + (1 - t) * vb;
+            float err1 = abs(lumaA.sample(linearSampler, a1, level(1)).r - lumaB.sample(linearSampler, b1, level(1)).r) * phase.lumaScale;
+            float err2 = abs(lumaA.sample(linearSampler, a2, level(1)).r - lumaB.sample(linearSampler, b2, level(1)).r) * phase.lumaScale;
+            float balance = clamp(costA, 0.0f, 6.0f) - clamp(costB, 0.0f, 6.0f) + 72 * (err1 - err2) + (2 * t - 1);
+            color = mix(ca, cb, smoothstep(-0.25f, 0.25f, balance));
         }
     }
     if (phase.quantum > 0)
         color = round(color / phase.quantum) * phase.quantum;
     out.write(color, gid);
+}
+
+// Score an intact camera translation across the view. Clipping the contribution of
+// each patch limits the influence of independently moving subjects and the HUD.
+float panError(texture2d<float, access::sample> a, texture2d<float, access::sample> b,
+               float2 size, float2 delta, float lod, float scale)
+{
+    float sum = 0;
+    for (int j = 0; j < 63; ++j) {
+        float2 uv = (float2(j % 9, j / 9) + 0.5f) / float2(9, 7);
+        float2 shift = 0.5f * delta / size;
+        float difference = abs(a.sample(linearSampler, uv - shift, level(lod)).r
+                               - b.sample(linearSampler, uv + shift, level(lod)).r) * scale;
+        sum += min(difference, 0.09f);
+    }
+    return sum / 63;
 }
 
 // One 8×8 group samples the whole image. A camera translation needs support across
@@ -223,6 +375,8 @@ kernel void cameraMotion(texture2d<float, access::sample> a [[texture(0)]],
     }
     votes[lane] = support;
     threadgroup_barrier(mem_flags::mem_threadgroup);
+    threadgroup float2 seed;
+    threadgroup uint needsSearch;
     if (lane == 0) {
         uint winner = 0;
         float change = 0;
@@ -233,6 +387,43 @@ kernel void cameraMotion(texture2d<float, access::sample> a [[texture(0)]],
         bool cut = change / 64 > 0.20f && votes[winner] < 32;
         float2 pan = votes[winner] >= 32 ? samples[winner].xy : float2(0);
         result = float4(pan, blend && !cut ? 1.0f : 0.0f, 0);
+        needsSearch = !blend && votes[winner] < 32 && !cut;
+        seed = 0;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (!needsSearch) return;
+
+    // A turn with parallax produces different local vectors even when the camera
+    // motion is clear. Search the whole image at successively finer resolutions.
+    for (int step = min(size.x, size.y) >= 600 ? 32 : 16; step >= 1; step /= 2) {
+        float2 candidate = seed + float2(int(lane % 8) - 4, int(lane / 8) - 4) * step;
+        float lod = clamp(log2(float(step)), 1.0f, 4.0f);
+        samples[lane] = float4(candidate, panError(a, b, size, candidate, lod, scale), 0);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (lane == 0) {
+            uint best = 36; // The current seed.
+            for (uint j = 0; j < 64; ++j)
+                if (samples[j].z + 0.0001f < samples[best].z) best = j;
+            seed = samples[best].xy;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    // Validate on a separate grid. Require broad support and a measurable
+    // improvement over holding the image, especially on cuts and locked cameras.
+    float2 delta = seed / size;
+    float2 aligned = uv + delta;
+    float before = a.sample(linearSampler, uv, level(2)).r;
+    float held = min(abs(before - b.sample(linearSampler, uv, level(2)).r) * scale, 0.12f);
+    float warped = min(abs(before - b.sample(linearSampler, aligned, level(2)).r) * scale, 0.12f);
+    bool inView = all(aligned > 0) && all(aligned < 1);
+    samples[lane] = inView ? float4(held, warped, held > warped + 0.003f, warped > held + 0.003f) : float4(0);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (lane == 0) {
+        float4 sums = 0;
+        for (uint j = 0; j < 64; ++j) sums += samples[j];
+        if (sums.y < sums.x * 0.80f && sums.z >= 20 && sums.z > 1.5f * sums.w)
+            result = float4(seed, 0, 0);
     }
 }
 

@@ -89,12 +89,62 @@ VideoFrameRef texturedScene(double phase)
     return image;
 }
 
+// A fixed HUD over dense scenery moving beyond the block search range during a turn.
+VideoFrameRef turningScene(double turn)
+{
+    auto frame = picture(0);
+    for (int y = 0; y < height; ++y) {
+        auto *row = reinterpret_cast<uint16_t *>(frame->data[0] + y * frame->linesize[0]);
+        for (int x = 0; x < width; ++x) {
+            double offset = x - width / 2.;
+            double angle = std::atan(offset / width) + turn;
+            unsigned u = unsigned(1000 + width * std::tan(angle));
+            unsigned v = unsigned(1000 + (y - height / 2.) * std::cos(std::atan(offset / width)) / std::cos(angle));
+            uint32_t hash = (u / 3 * 73856093u) ^ (v / 3 * 19349663u);
+            hash = (hash ^ (hash >> 16)) * 2246822519u;
+            int luma = 100 + ((hash >> 20) % 800);
+            if (y < 20 && x > width - 60)
+                luma = x % 8 < 2 ? 980 : 60;
+            row[x] = uint16_t(luma << 6);
+        }
+    }
+    return frame;
+}
+
+VideoFrameRef layeredPan(double phase)
+{
+    auto frame = picture(0);
+    for (int y = 0; y < height; ++y) {
+        auto *row = reinterpret_cast<uint16_t *>(frame->data[0] + y * frame->linesize[0]);
+        for (int x = 0; x < width; ++x) {
+            double speed = 32. + 12. * y / height;
+            double u = x - phase * speed;
+            double value = 460 + 120 * std::sin(u * .055 + y * .042) + 70 * std::cos(u * .128 - y * .06)
+                + 170 * std::sin(u * .018 + y * .003 + .4 * std::cos(u * .08 + y * .052));
+            row[x] = uint16_t(std::lround(value) << 6);
+        }
+    }
+    return frame;
+}
+
 bool checkWholeFrameMethods(MetalFrames &engine)
 {
     const auto a = picture(0), b = picture(12), middle = picture(6);
     const auto pan = engine.interpolate(a, b, 2, FrameGenerationMethod::CameraPan);
     if (pan.size() != 1 || lumaError(pan.front(), middle) >= .2 * lumaError(a, middle))
         return false;
+
+    // Depth-dependent pan speeds spread good local votes across multiple displacements.
+    // Demand a genuine, useful intermediate on each pair of the continuous turn.
+    for (int i = 0; i < 6; ++i) {
+        const auto first = layeredPan(i), last = layeredPan(i + 1), truth = layeredPan(i + .5);
+        const auto frames = engine.interpolate(first, last, 2, FrameGenerationMethod::CameraPan);
+        if (frames.size() != 1 || frames.front() == first || frames.front() == last
+            || lumaError(frames.front(), truth) > .6 * lumaError(first, truth)) {
+            std::fprintf(stderr, "Camera pan missed the moving background on pair %d\n", i);
+            return false;
+        }
+    }
 
     // A small moving sign on a static, detailed background. Its thin upright
     // strokes and the adjacent sloping edge must stay attached to the sign.
@@ -221,6 +271,18 @@ int main()
     }
     if (!checkMovingDetail(engine))
         return 1;
+    const auto beforeTurn = turningScene(0), afterTurn = turningScene(.39);
+    for (int rate : rates) {
+        auto turn = engine.interpolate(beforeTurn, afterTurn, rate);
+        if (int(turn.size()) != rate - 1)
+            return 1;
+        for (int k = 1; k < rate; ++k) {
+            if (turn[k - 1] != (2 * k < rate ? beforeTurn : afterTurn)) {
+                std::fprintf(stderr, "Unreliable camera turn presented a warped frame\n");
+                return 1;
+            }
+        }
+    }
     left = picture(0, 90);
     right = picture(0, 900);
     auto cut = engine.interpolate(left, right, 4);
