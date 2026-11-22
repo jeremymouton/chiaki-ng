@@ -49,13 +49,13 @@ void run(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> kerne
 struct MetalFrames::Impl {
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
-    id<MTLComputePipelineState> estimate = nil, synthesize = nil;
+    id<MTLComputePipelineState> estimate = nil, refine = nil, synthesize = nil;
     bool attempted = false;
 
     bool prepare()
     {
         if (attempted)
-            return synthesize && estimate && queue;
+            return synthesize && refine && estimate && queue;
         attempted = true;
         device = MTLCreateSystemDefaultDevice();
         QFile file(":/framegen/motion.metal");
@@ -67,13 +67,15 @@ struct MetalFrames::Impl {
         if (library) {
             estimate = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"estimate"]
                                                              error:&error];
+            refine = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"refine"]
+                                                           error:&error];
             synthesize = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"synthesize"]
                                                                error:&error];
             queue = [device newCommandQueue];
         }
         if (error)
             qWarning() << "Frame interpolation:" << QString::fromNSString(error.localizedDescription);
-        return estimate && synthesize && queue;
+        return estimate && refine && synthesize && queue;
     }
     bool upload(const AVFrame* f, const Layout& layout, Textures& out, id<MTLCommandBuffer> cmd)
     {
@@ -212,6 +214,22 @@ std::vector<VideoFrameRef> MetalFrames::interpolate(
             [enc setTexture:motion[n] atIndex:2];
             [enc setBytes:&layout.lumaScale length:sizeof(float) atIndex:0];
             run(enc, d->estimate, cols, rows);
+        }
+        const int fineCols = (current->width + 3) / 4, fineRows = (current->height + 3) / 4;
+        desc.width = fineCols;
+        desc.height = fineRows;
+        for (int n = 0; n < 2; ++n) {
+            auto refined = [d->device newTextureWithDescriptor:desc];
+            if (!refined)
+                return {};
+            auto enc = [cmd computeCommandEncoder];
+            [enc setTexture:n ? b[0] : a[0] atIndex:0];
+            [enc setTexture:n ? a[0] : b[0] atIndex:1];
+            [enc setTexture:motion[n] atIndex:2];
+            [enc setTexture:refined atIndex:3];
+            [enc setBytes:&layout.lumaScale length:sizeof(float) atIndex:0];
+            run(enc, d->refine, fineCols, fineRows);
+            motion[n] = refined;
         }
         float size[] = { float(current->width), float(current->height) };
         for (int k = 1; k < multiplier; ++k) {

@@ -45,6 +45,99 @@ double lumaError(const VideoFrameRef& image, const VideoFrameRef& reference)
     }
     return error;
 }
+double silhouetteDistance(double x, double y, double phase)
+{
+    return std::hypot((x - 150 - 16 * phase) / 32, (y - 95) / 56) - 1;
+}
+
+double foregroundCoverage(double x, double y, double phase)
+{
+    return std::clamp(0.5 - 32 * silhouetteDistance(x, y, phase), 0., 1.);
+}
+
+VideoFrameRef texturedScene(double phase)
+{
+    auto image = ownVideoFrame(av_frame_alloc());
+    if (!image)
+        return {};
+    image->format = AV_PIX_FMT_NV12;
+    image->width = width;
+    image->height = height;
+    if (av_frame_get_buffer(image.get(), 64) < 0)
+        return {};
+
+    for (int y = 0; y < height; ++y) {
+        auto *row = image->data[0] + y * image->linesize[0];
+        for (int x = 0; x < width; ++x) {
+            double u = x + 5 * phase, v = x - 16 * phase;
+            double ground = 87 + 24 * std::sin(.115 * u + .034 * y) + 13 * std::sin(1.08 * u + .45 * y)
+                + 11 * std::cos(1.52 * u - .77 * y) + 7 * std::sin(2.01 * u + .41 * y);
+            double subject = 175 + 17 * std::sin(.24 * v - .21 * y) + 9 * std::cos(.61 * v + .27 * y);
+            row[x] = std::lround(ground + foregroundCoverage(x, y, phase) * (subject - ground));
+            if (x >= 32 && x < 80 && y >= 16 && y < 40)
+                row[x] = 150 + (x % 5) * 10;
+        }
+    }
+    for (int y = 0; y < (height + 1) / 2; ++y) {
+        auto *row = image->data[1] + y * image->linesize[1];
+        for (int x = 0; x < (width + 1) / 2; ++x) {
+            auto delta = std::lround(70 * foregroundCoverage(2 * x + .5, 2 * y + .5, phase));
+            row[2 * x] = 95 + delta;
+            row[2 * x + 1] = 160 - delta;
+        }
+    }
+    return image;
+}
+
+bool checkMovingDetail(MetalFrames &engine)
+{
+    auto first = texturedScene(0), last = texturedScene(1);
+    auto frames = engine.interpolate(first, last, 4);
+    if (frames.size() != 3)
+        return false;
+    for (int k = 1; k < 4; ++k) {
+        double phase = k / 4.;
+        auto truth = texturedScene(phase);
+        if (!truth)
+            return false;
+        const auto &frame = frames[k - 1];
+        double edgeError = 0, heldEdgeError = 0, chromaError = 0, contrast = 0, referenceContrast = 0;
+        const auto &nearest = phase < 0.5 ? first : last;
+        int edgePixels = 0, chromaSamples = 0;
+        for (int y = 8; y < height - 8; ++y) {
+            const auto *row = frame->data[0] + y * frame->linesize[0];
+            const auto *ref = truth->data[0] + y * truth->linesize[0];
+            for (int x = 16; x < width - 16; ++x) {
+                if (std::abs(silhouetteDistance(x, y, phase)) < .12) {
+                    edgeError += std::abs(row[x] - ref[x]);
+                    heldEdgeError += std::abs(nearest->data[0][y * nearest->linesize[0] + x] - ref[x]);
+                    ++edgePixels;
+                    if (x % 2 == 0 && y % 2 == 0) {
+                        const auto *uv = frame->data[1] + (y / 2) * frame->linesize[1] + x;
+                        const auto *uvRef = truth->data[1] + (y / 2) * truth->linesize[1] + x;
+                        chromaError += std::abs(uv[0] - uvRef[0]) + std::abs(uv[1] - uvRef[1]);
+                        chromaSamples += 2;
+                    }
+                }
+                if (x > 210) {
+                    contrast += std::abs(row[x] - row[x - 1]);
+                    referenceContrast += std::abs(ref[x] - ref[x - 1]);
+                }
+                if (x >= 48 && x < 64 && y >= 24 && y < 32 && row[x] != ref[x])
+                    return false;
+            }
+        }
+        double retention = contrast / referenceContrast;
+        if (edgeError > .7 * heldEdgeError || chromaError / chromaSamples > 18 || retention < .83
+            || retention > 1.05) {
+            std::fprintf(stderr, "Phase %.2f, outline error %.2f, chroma error %.2f, texture contrast %.3f\n",
+                phase, edgeError / edgePixels, chromaError / chromaSamples, retention);
+            return false;
+        }
+    }
+    return true;
+}
+
 }
 
 int main()
@@ -59,7 +152,7 @@ int main()
         if (int(phases.size()) != multiplier - 1)
             return 1;
         for (int i = 1; i < multiplier; ++i) {
-            auto& image = phases[i - 1];
+            auto &image = phases[i - 1];
             auto actual = picture(12 * i / multiplier);
             if (!actual || image->color_trc != AVCOL_TRC_SMPTE2084
                 || lumaError(image, actual) >= std::min(lumaError(left, actual), lumaError(right, actual))) {
@@ -74,6 +167,8 @@ int main()
                     return 1;
         }
     }
+    if (!checkMovingDetail(engine))
+        return 1;
     left = picture(0, 90);
     right = picture(0, 900);
     auto cut = engine.interpolate(left, right, 4);
