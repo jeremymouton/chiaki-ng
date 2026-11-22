@@ -3,4 +3,10 @@
     <file>menu.js</file>
     <file>settings.json</file>
     <file>build.css</file>
+    <file>assets/cinema.webp</file>
+    <file>assets/film.webp</file>
+    <file>assets/sample.webp</file>
+    <file>assets/dm-sans.ttf</file>
+    <file>assets/DM-Sans-LICENSE.txt</file>
+    <file>assets/CREDITS.txt</file>
 </qresource></RCC>

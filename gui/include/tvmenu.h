@@ -27,7 +27,7 @@ private:
     struct Impl;
     std::unique_ptr<Impl> d;
     void layout();
-    void closePicture();
+    void closePicture(bool keep = false);
     void sendState();
     void applyPicture(bool original);
     bool writeSetting(const QString& key, const QJsonValue& value);

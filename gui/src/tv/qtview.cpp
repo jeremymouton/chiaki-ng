@@ -4,6 +4,7 @@
 
 #include <QFile>
 #include <QJsonDocument>
+#include <QPainterPath>
 #include <QPushButton>
 #include <QWebChannel>
 #include <QWebEnginePage>
@@ -77,7 +78,7 @@ public:
         page = new MenuPage(&profile, &view);
         view.setPage(page);
         view.setContextMenuPolicy(Qt::NoContextMenu);
-        page->setBackgroundColor(QColor("#0e191c"));
+        page->setBackgroundColor(QColor("#0d0e17"));
         page->settings()->setAttribute(QWebEngineSettings::LocalContentCanAccessFileUrls, false);
         page->settings()->setAttribute(QWebEngineSettings::LocalContentCanAccessRemoteUrls, false);
         page->settings()->setAttribute(QWebEngineSettings::JavascriptCanOpenWindows, false);
@@ -91,9 +92,9 @@ public:
         corner.setText(QObject::tr("Picture…"));
         corner.setAccessibleName(QObject::tr("Open live picture settings"));
         corner.setToolTip(corner.accessibleName());
-        corner.setStyleSheet("QPushButton { background: #17292c; color: #c5dad4; border: 1px solid #44625c; "
+        corner.setStyleSheet("QPushButton { background: #1a1b29; color: #f6f6fc; border: 1px solid #45475b; "
                              "border-radius: 5px; } "
-                             "QPushButton:hover { background: #a0efd4; color: #102522; }");
+                             "QPushButton:hover { background: #e9eaff; color: #151526; }");
         attach(view);
         attach(corner);
     }
@@ -112,6 +113,13 @@ public:
     void layout(const QRect& panel, const QRect& cornerRect) override
     {
         view.setGeometry(panel);
+        if (panel.x() > 0 && panel.y() > 0) {
+            QPainterPath shape;
+            shape.addRoundedRect(QRectF(view.rect()), 16, 16);
+            view.setMask(QRegion(shape.toFillPolygon().toPolygon()));
+        } else if (!view.mask().isEmpty()) {
+            view.clearMask();
+        }
         corner.setGeometry(cornerRect);
     }
     void show(bool visible, bool playing) override

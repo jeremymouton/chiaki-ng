@@ -71,10 +71,10 @@ TvMenu::TvMenu(QmlMainWindow* window, QObject* root)
     html.replace("/* EMBED_STYLE */", resource(":/tv/build.css"));
     html.replace("/* EMBED_SCRIPT */", resource(":/tv/menu.js"));
     html.replace("/* EMBED_CATALOG */", QJsonDocument(d->schema).toJson(QJsonDocument::Compact));
-    for (const auto& icon : { "console-ps4", "console-ps5", "chiaking-logo-white" }) {
-        html.replace(QByteArray("asset:") + icon,
-            "data:image/svg+xml;base64," + resource(QString(":/icons/%1.svg").arg(icon)).toBase64());
-    }
+    html.replace("asset:console-ps4", "data:image/svg+xml;base64," + resource(":/icons/console-ps4.svg").toBase64());
+    html.replace("asset:cinema", "data:image/webp;base64," + resource(":/tv/assets/cinema.webp").toBase64());
+    html.replace("asset:film", "data:image/webp;base64," + resource(":/tv/assets/film.webp").toBase64());
+    html.replace("asset:dm-sans", "data:font/ttf;base64," + resource(":/tv/assets/dm-sans.ttf").toBase64());
     d->html = QString::fromUtf8(html);
     d->view->load(d->html);
     connect(root, SIGNAL(tvFormChanged()), this, SLOT(refresh()));
@@ -172,11 +172,20 @@ void TvMenu::applyPicture(bool original)
     d->window->requestOverlayUpdate();
 }
 
-void TvMenu::closePicture()
+void TvMenu::closePicture(bool keep)
 {
-    d->window->endPictureTrial(false);
+    if (keep)
+        applyPicture(false);
+    d->window->endPictureTrial(keep);
     d->customEdited = false;
-    applyPicture(true);
+    if (keep) {
+        auto prefs = d->window->getBackend()->qmlSettings();
+        prefs->setSZoomFactor(d->trialZoom);
+        prefs->setVideoPreset(d->trial);
+        prefs->setPictureDetail(d->trialDetail);
+    } else {
+        applyPicture(true);
+    }
     d->picture = false;
     d->window->releaseInput();
     refresh();
@@ -189,8 +198,10 @@ void TvMenu::layout()
     if (d->picture && d->side) {
         panel.setLeft(std::max(0, size.width() - 400));
     } else if (d->picture) {
-        int height = std::min({ size.height(), std::max(135, qRound(size.height() * .54)), d->panelHeight });
-        panel.setTop(size.height() - height);
+        const int inset = size.width() < 700 ? 8 : qRound(size.width() * .06);
+        const int bottom = std::min(28, size.height() / 40);
+        const int height = std::min({ size.height() - bottom, std::max(135, qRound(size.height() * .54)), d->panelHeight });
+        panel = QRect(inset, size.height() - bottom - height, std::max(1, size.width() - 2 * inset), height);
     }
     d->view->layout(panel, QRect(size.width() - 116, 12, 104, 32));
 }
@@ -213,6 +224,7 @@ void TvMenu::refresh()
             d->view->focus(!capture);
         d->captureKey = capture;
     } else if (wasVisible) {
+        d->view->evaluate("window.tvHidden()");
         d->view->focus(false);
     }
 }
@@ -407,22 +419,18 @@ void TvMenu::receive(const QJsonObject& m)
             d->trialMode = d->savedMode;
             applyPicture(false);
         } else if (action == "keep") {
-            applyPicture(false);
-            d->window->endPictureTrial(true);
-            d->window->beginPictureTrial();
-            d->customEdited = false;
-            backend->qmlSettings()->setSZoomFactor(d->trialZoom);
-            d->savedZoom = d->trialZoom;
-            backend->qmlSettings()->setVideoPreset(d->trial);
-            backend->qmlSettings()->setPictureDetail(d->trialDetail);
-            d->savedDetail = d->trialDetail;
-            d->saved = d->trial;
-            d->savedMode = d->trialMode;
+            closePicture(true);
+            return;
         } else if (action == "disconnect") {
             closePicture();
             backend->closeRequested();
             return;
         }
+    } else if (action == "sample" && !backend->qmlSession()) {
+        // Load the animation on demand, outside WebEngine's setHtml URL size limit.
+        const auto data = resource(":/tv/assets/sample.webp").toBase64();
+        d->view->evaluate(QStringLiteral("window.tvSample('data:image/webp;base64,%1')").arg(QString::fromLatin1(data)));
+        return;
     } else if (action == "setting")
         writeSetting(m["key"].toString(), m["value"]);
     else if (action == "discovery")

@@ -90,6 +90,8 @@ public:
         [config.userContentController addScriptMessageHandler:handler name:@"chiaki"];
         auto parent = (__bridge NSView*)reinterpret_cast<void*>(window->winId());
         view = [[WKWebView alloc] initWithFrame:parent.bounds configuration:config];
+        view.wantsLayer = YES;
+        view.layer.masksToBounds = YES;
         view.navigationDelegate = handler;
         view.hidden = YES;
         [parent addSubview:view];
@@ -138,6 +140,7 @@ public:
                 r.width(), r.height());
         };
         view.frame = frame(panel);
+        view.layer.cornerRadius = panel.x() > 0 && panel.y() > 0 ? 16 : 0;
         corner.frame = frame(cornerRect);
     }
     void show(bool visible, bool playing) override

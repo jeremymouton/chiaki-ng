@@ -4,4 +4,6 @@ CMake bundles the HTML, JavaScript, setting definitions and compiled Tailwind CS
 
 The macOS host uses system WebKit. Desktop builds with Qt WebEngine Widgets and WebChannel use a child WebEngine view. Builds without a web host use Qt Quick Basic controls. Every host shares Chiaki’s console, input and streaming backends.
 
-During playback, the overlay occupies the bottom or side of the video window. The source frames go directly to libplacebo. Preset, fine detail, framing and custom rendering changes can be tried with Show original, Keep and Undo. Closing the panel discards the current trial. Framing mode is session-specific. Volume, microphone and statistics controls apply directly.
+The Cinema launcher focuses the selected console's connection action. Settings opens a horizontal category menu. Picture includes a local, silent sample for trying fine detail before connecting. The sample uses an image filter, and reduced-motion users see a still frame. Asset credits and the font license are in `assets/`.
+
+During play, Fine detail opens in a floating strip over the native video. More controls includes render presets, framing, advanced picture settings, and the optional side panel. Show original switches the whole frame between the saved and trial settings. Keep saves the trial and resumes play. Undo resets the trial, and Resume or Back discards it. The actual stream goes through libplacebo. Framing mode lasts for the session. Volume, microphone and statistics controls apply directly.

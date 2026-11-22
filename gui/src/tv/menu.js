@@ -22,13 +22,17 @@ const presetNotes = [
     "Uses your advanced picture settings.",
 ];
 const presets = catalog.videoPreset.options.map((x) => x.label);
-const details = [0, 25, 50, 75, 100];
+
 const modes = ["Fit", "Stretch", "Zoom"];
 const paths = {
     picture: "M3 5h18v13H3z M8 21h8 M12 18v3",
     sound: "M3 10h4l5-5v14l-5-5H3z M16 8a6 6 0 0 1 0 8 M19 5a10 10 0 0 1 0 14",
     input: "M6 8h12c3 0 5 9 3 10-2 2-4-2-6-2H9c-2 0-4 4-6 2-2-1 0-10 3-10z M6 12h4 M8 10v4 M16 12h.1 M18 14h.1",
     play: "m8 5 11 7-11 7z",
+    sliders:
+        "M3 7h4m5 0h9M3 17h10m5 0h3 M12 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0",
+    stream: "M3 4h18v14H3z M8 21l4-5 4 5",
+    compare: "M3 5h18v14H3z M12 5v14",
     next: "m9 5 7 7-7 7",
     back: "m15 5-7 7 7 7",
 };
@@ -36,7 +40,7 @@ let state,
     page = "home",
     group = "Picture",
     editing = "",
-    liveTab = "preset",
+    liveTab = "detail",
     selected = "";
 let streamConsole = "",
     streamRoute = "Local",
@@ -46,6 +50,12 @@ let streamConsole = "",
 let editorSource = "",
     nativeReturnFocus = "";
 
+let settingsOpener = "settings-nav";
+let expandedPicture = false;
+let liveTools = false;
+let sampleTrial = 0,
+    sampleOriginal = false;
+const sampleFrame = document.querySelector("#sample-frame");
 let postMessage;
 function send(action, data = {}) {
     postMessage({ action, ...data });
@@ -87,7 +97,9 @@ function route(next, focus) {
     pendingFocus = focus || "";
     render();
 }
-function settings(section) {
+function settings(section, opener) {
+    if (page === "home") settingsOpener = opener || document.activeElement?.dataset.key || "settings-nav";
+    if (group !== section) expandedPicture = false;
     group = section;
     route("settings", "group-" + section);
 }
@@ -110,27 +122,27 @@ function title(text, backFn) {
     if (backFn) {
         const back = button("", "back", "back", backFn);
         back.setAttribute("aria-label", "Back");
-        back.append(icon("back"));
+        back.append(icon("back"), document.createTextNode(text === "Settings" ? "Play" : "Back"));
         head.append(back);
     }
     head.append(el("h1", "", text));
     return head;
 }
-function tile(label, glyph, fn) {
-    const b = button("", label, "tile", fn);
-    b.append(icon(glyph), el("span", "", label), el("span", "end", "›"));
+function tile(key, label, summary, glyph, fn) {
+    const b = button("", key, "tile", fn);
+    const mark = el("span", "tile-icon");
+    mark.append(icon(glyph));
+    const copy = el("span", "tile-copy");
+    copy.append(el("strong", "", label), el("small", "desc", summary));
+    b.append(mark, copy, icon("next"));
     return b;
 }
 function home() {
     const host = currentHost();
-    const hero = el("section", "hero"),
-        text = el("div");
-    const consoleName = host?.ps5 == null ? "Remote Play" : host.ps5 ? "PlayStation 5" : "PlayStation 4";
-    text.append(
-        el("p", "eyebrow", consoleName),
-        el("h1", "", host?.name || (host ? "Your console" : "Add your console")),
-    );
-    const status = el("p", "statusline");
+    const hero = el("section", "hero");
+    if (host?.ps5 != null) hero.classList.add(host.ps5 ? "ps5" : "ps4");
+    const copy = el("div", "hero-copy"),
+        status = el("p", "statusline");
     if (host) {
         status.append(
             el("span", "lamp " + host.state),
@@ -142,10 +154,19 @@ function home() {
                       : host.route,
             ),
         );
-    } else
-        status.textContent = state.discovery
-            ? "Searching your local network. You can also add an address."
-            : "Add an address or turn on console discovery.";
+        copy.append(status);
+    }
+    copy.append(el("h1", "", host?.name || (host ? "Your console" : "Add your console")));
+    const description = host
+        ? host.ps5 == null
+            ? "Remote Play"
+            : host.ps5
+              ? "PlayStation 5"
+              : "PlayStation 4"
+        : state.discovery
+          ? "Searching your local network. You can also add an address."
+          : "Add an address or turn on console discovery.";
+    copy.append(el("p", "console-meta", description));
     const actions = el("div", "selects");
     const primary = button("", "connect", "primary", () =>
         host ? send("connect", { id: host.id }) : native("add"),
@@ -165,23 +186,29 @@ function home() {
     actions.append(primary);
     if (new Set(state.hosts.map((h) => h.console)).size > 1)
         actions.append(
-            button("Switch console", "switch", "soft", () => route("routes", "route-" + currentHost().id)),
+            button("Switch console", "switch", "soft", () => route("routes", "route-" + host.id)),
         );
-    text.append(status, actions);
-    hero.append(text);
-    if (host?.ps5 != null) {
-        const img = el("img", "console-art");
-        img.alt = "";
-        img.src = document.querySelector(host.ps5 ? "#ps5-art" : "#ps4-art").src;
-        hero.append(img);
-    }
-    const tiles = el("div", "tiles");
+    copy.append(actions);
+    hero.append(copy);
+    const quick = el("section", "quick"),
+        tiles = el("div", "tiles");
     tiles.append(
-        tile("Picture settings", "picture", () => settings("Picture")),
-        tile("Sound", "sound", () => settings("Sound")),
-        tile("Controls", "input", () => settings("Input")),
+        tile("Picture settings", "Picture", valueLabel("videoPreset"), "picture", () =>
+            settings("Picture", "Picture settings"),
+        ),
+        tile(
+            "Sound",
+            "Sound",
+            "Volume " + Math.round((state.values.audioVolume * 100) / 128) + "%",
+            "sound",
+            () => settings("Sound", "Sound"),
+        ),
+        tile("Controls", "Controls", "Rumble · " + valueLabel("rumbleHapticsIntensity"), "input", () =>
+            settings("Input", "Controls"),
+        ),
     );
-    main.append(hero, tiles);
+    quick.append(el("h2", "", "Quick settings"), tiles);
+    main.append(hero, quick);
 }
 function nativeRow(label, key, fn) {
     const b = button("", key, "row", fn);
@@ -239,19 +266,124 @@ function row(key) {
     } else b.append(el("span", "value", valueLabel(key) + "  ›"));
     return b;
 }
+function detailStepper(value, change, edit) {
+    const box = el("div", "stepper");
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", "Fine detail");
+    const less = button("−", "detail-less", "step", () => change(Math.max(0, value - 25)));
+    const more = button("+", "detail-more", "step", () => change(Math.min(100, value + 25)));
+    less.setAttribute("aria-label", "Decrease fine detail");
+    more.setAttribute("aria-label", "Increase fine detail");
+    less.disabled = value <= 0;
+    more.disabled = value >= 100;
+    const label = edit
+        ? button(value + "%", "set-pictureDetail", "percentage", edit)
+        : el("output", "percentage", value + "%");
+    label.setAttribute("aria-label", "Fine detail, " + value + "%");
+    box.append(less, label, more);
+    return box;
+}
+function sampleCard() {
+    const aside = el("aside", "sample-card"),
+        still = el("div", "sample-still");
+    const start = button("", "sample", "primary", () => {
+        sampleTrial = state.values.pictureDetail;
+        sampleOriginal = false;
+        sampleFrame.querySelector("img").src =
+            document.querySelector("#poster").content.firstElementChild.src;
+        route("sample", sampleTrial < 100 ? "detail-more" : "detail-less");
+        if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) send("sample");
+    });
+    start.append(icon("play"), document.createTextNode("Try live picture"));
+    still.append(start);
+    aside.append(
+        still,
+        el("p", "desc", "Try fine detail on sample footage and compare it with your original picture."),
+    );
+    return aside;
+}
+window.tvSample = function (src) {
+    if (page === "sample" && state?.screen === "home") sampleFrame.querySelector("img").src = src;
+};
+function leaveSample(keep) {
+    if (keep) setValue("pictureDetail", sampleTrial);
+    route("settings", "sample");
+}
+function sample() {
+    const saved = state.values.pictureDetail,
+        dirty = sampleTrial !== saved;
+    const strength = (sampleOriginal ? saved : sampleTrial) / 100;
+    const side = -strength / 4;
+    document
+        .querySelector("#sample-sharp feConvolveMatrix")
+        .setAttribute("kernelMatrix", [0, side, 0, side, 1 + strength, side, 0, side, 0].join(" "));
+    const dock = el("section", "sample-dock");
+    const head = el("div", "livehead"),
+        labels = el("div");
+    labels.append(
+        el(
+            "p",
+            "desc",
+            sampleOriginal ? "Showing original" : dirty ? "Showing preview" : "Current picture",
+        ),
+        el("h1", "", "Fine detail"),
+    );
+    head.append(
+        labels,
+        detailStepper(sampleTrial, (value) => {
+            sampleTrial = value;
+            sampleOriginal = false;
+            render();
+        }),
+    );
+    const actions = pictureActions(
+        dirty,
+        sampleOriginal,
+        () => {
+            sampleOriginal = !sampleOriginal;
+            render();
+        },
+        () => {
+            sampleTrial = saved;
+            sampleOriginal = false;
+            render();
+        },
+        () => leaveSample(true),
+    );
+    const back = button("Back to settings", "sample-back", "quiet", () => leaveSample(false));
+    dock.append(head, actions);
+    main.append(back, dock);
+}
+function pictureActions(dirty, original, compareFn, undoFn, keepFn) {
+    const actions = el("div", "liveactions");
+    const compare = button("", "compare", "soft", compareFn);
+    compare.append(icon("compare"), document.createTextNode(original ? "Show preview" : "Show original"));
+    compare.setAttribute("aria-pressed", String(original));
+    const undo = button("Undo", "undo", "quiet", undoFn),
+        keep = button("Keep", "keep", "primary", keepFn);
+    compare.disabled = undo.disabled = keep.disabled = !dirty;
+    actions.append(compare, undo, keep);
+    return actions;
+}
 function section() {
-    main.append(title("Settings", () => route("home", "settings-nav")));
+    main.append(title("Settings", () => route("home", settingsOpener)));
     const layout = el("div", "settings"),
-        aside = el("aside");
+        aside = el("nav", "categories");
     aside.setAttribute("aria-label", "Settings categories");
     for (const name of groups) {
-        const b = button(name, "group-" + name, "groupBtn", () => settings(name));
+        const b = button("", "group-" + name, "groupBtn", () => settings(name));
+        const glyph = { Picture: "picture", Stream: "stream", Sound: "sound", Input: "input" }[name];
+        if (glyph) b.append(icon(glyph));
+        b.append(document.createTextNode(name === "Input" ? "Controls" : name));
         b.setAttribute("aria-current", String(name === group));
         aside.append(b);
     }
     const body = el("section"),
         intro = el("div", "sectionhead");
-    intro.append(el("h2", "", group), el("p", "desc", descriptions[group]));
+    intro.append(
+        el("h2", "", group === "Input" ? "Controls" : group),
+        el("p", "desc", descriptions[group]),
+    );
     body.append(intro);
     const list = el("div", "list");
     body.append(list);
@@ -270,10 +402,6 @@ function section() {
         }
         body.insertBefore(bar, list);
     }
-    if (group === "Picture") {
-        list.append(nativeRow("In-stream menu position", "layout", () => send("layout")));
-        list.lastChild.lastChild.textContent = state.side ? "Side panel" : "Bottom strip";
-    }
     if (group === "Consoles") {
         const b = nativeRow("Find consoles on this network", "discovery", () => send("discovery"));
         b.setAttribute("role", "switch");
@@ -283,7 +411,9 @@ function section() {
         list.append(nativeRow("Add console", "add", () => native("add")));
         if (state.hosts.length > 1)
             list.append(
-                nativeRow("Connection routes", "routes", () => route("routes", "route-" + currentHost().id)),
+                nativeRow("Connection routes", "routes", () =>
+                    route("routes", "route-" + currentHost().id),
+                ),
             );
         if (host?.registered)
             list.append(nativeRow("Console login PIN", "pin", () => send("pin", { id: host.id })));
@@ -302,6 +432,7 @@ function section() {
     const lead = [
         "videoPreset",
         "pictureDetail",
+        "vSyncEnabled",
         "resolution",
         "fps",
         "bitrate",
@@ -329,7 +460,41 @@ function section() {
         if (/(Local|Remote)PS[45]$/.test(key) && !key.endsWith(streamRoute + streamConsole)) continue;
         if (rule.requires && !Object.entries(rule.requires).every(([k, v]) => state.values[k] === v))
             continue;
+        if (group === "Picture" && key === "pictureDetail") {
+            const r = el("div", "row");
+            r.append(
+                el("span", "", rule.label),
+                detailStepper(
+                    state.values[key],
+                    (value) => setValue(key, value),
+                    () => openEditor(key),
+                ),
+            );
+            list.append(r);
+            continue;
+        }
+        if (group === "Picture" && !expandedPicture && !["videoPreset", "vSyncEnabled"].includes(key))
+            continue;
         list.append(row(key));
+    }
+    if (group === "Picture") {
+        if (expandedPicture) {
+            const position = nativeRow("In-stream menu position", "layout", () => send("layout"));
+            position.lastChild.textContent = state.side ? "Side panel" : "Bottom strip";
+            list.append(position);
+        }
+        const more = button(
+            expandedPicture ? "Fewer picture settings" : "More picture settings",
+            "expand-picture",
+            "quiet expand",
+            () => {
+                expandedPicture = !expandedPicture;
+                pendingFocus = "expand-picture";
+                render();
+            },
+        );
+        more.setAttribute("aria-expanded", String(expandedPicture));
+        list.append(more);
     }
     if (group === "Input")
         list.append(
@@ -341,7 +506,13 @@ function section() {
             nativeRow("Profiles", "profiles", () => native("profiles")),
             nativeRow("Account, import and export", "config", () => native("config")),
         );
-    layout.append(aside, body);
+    main.append(aside);
+    if (group === "Picture") layout.append(sampleCard());
+    else {
+        layout.append(intro);
+        body.classList.add("controls-only");
+    }
+    layout.append(body);
     main.append(layout);
 }
 function editor() {
@@ -455,7 +626,6 @@ function live() {
     }
     const head = el("div", "livehead"),
         labels = el("div");
-    labels.append(el("h1", "", "Live picture"));
     const dirty =
         state.customEdited ||
         state.savedZoom !== state.trialZoom ||
@@ -477,11 +647,19 @@ function live() {
             state.output.width +
             " × " +
             state.output.height;
-    labels.append(status);
-    head.append(
-        labels,
-        button("Resume", "resume", "soft", () => send("resume")),
-    );
+    const titles = {
+        detail: "Fine detail",
+        preset: "Render preset",
+        mode: "Framing",
+        more: "Stream controls",
+        advanced: "Live picture",
+    };
+    status.textContent = "Live picture · " + status.textContent;
+    labels.append(status, el("h1", "", titles[liveTab]));
+    head.append(labels);
+    if (liveTab === "detail")
+        head.append(detailStepper(state.trialDetail, (value) => send("detail", { value })));
+    main.append(head);
     const tabs = el("div", "liveTabs");
     for (const [id, label] of [
         ["preset", "Preset"],
@@ -493,7 +671,7 @@ function live() {
         b.setAttribute("aria-pressed", String(liveTab === id || (id === "more" && liveTab === "advanced")));
         tabs.append(b);
     }
-    main.append(head, tabs);
+    if (liveTools) main.append(tabs);
     if (liveTab === "advanced") {
         const intro = el("div", "sectionhead");
         intro.append(
@@ -545,19 +723,14 @@ function live() {
             button("Disconnect", "disconnect", "soft", () => send("disconnect")),
         );
         main.append(controls);
-    } else {
+    } else if (liveTab !== "detail") {
         const picks = el("div", "presets"),
-            isPreset = liveTab === "preset",
-            isDetail = liveTab === "detail";
-        const choices = isDetail ? details.map((v) => (v ? v + "%" : "Off")) : isPreset ? presets : modes;
-        const current = isDetail
-            ? details.indexOf(state.trialDetail)
-            : isPreset
-              ? state.trial
-              : state.trialMode;
+            isPreset = liveTab === "preset";
+        const choices = isPreset ? presets : modes;
+        const current = isPreset ? state.trial : state.trialMode;
         choices.forEach((label, i) => {
             const b = button(label, "trial-" + i, "chip", () =>
-                send(isDetail ? "detail" : isPreset ? "trial" : "mode", { value: isDetail ? details[i] : i }),
+                send(isPreset ? "trial" : "mode", { value: i }),
             );
             b.setAttribute("aria-pressed", String(current === i));
             picks.append(b);
@@ -578,25 +751,29 @@ function live() {
             el(
                 "p",
                 "desc liveNote",
-                isPreset
-                    ? presetNotes[state.trial]
-                    : isDetail
-                      ? "Increase edge definition, or turn it off to leave edges as decoded."
-                      : "Framing applies to this session.",
+                isPreset ? presetNotes[state.trial] : "Framing applies to this session.",
             ),
         );
     }
-    const actions = el("div", "liveactions");
-    const compare = button(state.original ? "Show preview" : "Show original", "compare", "soft", () =>
-        send("compare"),
+    const actions = pictureActions(
+        dirty,
+        state.original,
+        () => send("compare"),
+        () => send("undo"),
+        () => send("keep"),
     );
-    const undo = button("Undo", "undo", "quiet", () => send("undo"));
-    const keep = button("Keep", "keep", "primary", () => {
-        send("keep");
-        notice("Picture kept");
+    const tools = button(liveTools ? "Hide controls" : "More controls", "tools", "quiet", () => {
+        liveTools = !liveTools;
+        if (!liveTools) liveTab = "detail";
+        pendingFocus = "tools";
+        render();
     });
-    compare.disabled = undo.disabled = keep.disabled = !dirty;
-    actions.append(compare, keep, undo);
+    tools.setAttribute("aria-expanded", String(liveTools));
+    actions.insertBefore(tools, actions.lastChild);
+    actions.insertBefore(
+        button("Resume", "resume", "quiet", () => send("resume")),
+        actions.lastChild,
+    );
     main.append(actions);
 }
 
@@ -691,7 +868,8 @@ function render() {
     const screenChange = lastScreen !== state.screen;
     if (screenChange) {
         if (state.screen === "picture") {
-            liveTab = "preset";
+            liveTab = "detail";
+            liveTools = false;
             editing = "";
         }
         if (lastScreen === "form") {
@@ -700,6 +878,12 @@ function render() {
         }
         lastScreen = state.screen;
     }
+    if (screenChange && state.screen !== "home" && page === "sample") page = "settings";
+    const sampling = state.screen === "home" && page === "sample";
+    document.body.classList.toggle("home", state.screen === "home" && page === "home" && !editing);
+    document.body.classList.toggle("sample", sampling);
+    if (!sampling && !sampleFrame.hidden) sampleFrame.querySelector("img").removeAttribute("src");
+    sampleFrame.hidden = !sampling;
     document.body.classList.toggle("dialog", state.screen === "form");
     document.body.classList.toggle("live", state.screen === "picture");
     document.body.classList.toggle("side", state.screen === "picture" && state.side);
@@ -713,6 +897,7 @@ function render() {
     main.replaceChildren();
     if (state.screen === "form") formPage();
     else if (state.screen === "picture") live();
+    else if (sampling) sample();
     else if (editing) editor();
     else if (page === "home") home();
     else if (page === "routes") routes();
@@ -721,16 +906,27 @@ function render() {
         state.screen === "form"
             ? main.querySelector(focusable)?.dataset.key
             : state.screen === "picture"
-              ? "trial-" + state.trial
-              : editing
-                ? catalog[editing].options || catalog[editing].devices
-                    ? "option-" + state.values[editing]
-                    : "number"
-                : page === "home"
-                  ? "connect"
-                  : "back";
+              ? liveTab === "detail"
+                  ? state.trialDetail < 100
+                      ? "detail-more"
+                      : "detail-less"
+                  : "tools"
+              : sampling
+                ? sampleTrial < 100
+                    ? "detail-more"
+                    : "detail-less"
+                : editing
+                  ? catalog[editing].options || catalog[editing].devices
+                      ? "option-" + state.values[editing]
+                      : "number"
+                  : page === "home"
+                    ? "connect"
+                    : "back";
     const target = pendingFocus || (screenChange ? "" : previous) || nativeReturnFocus || fallback;
-    if (!focusKey(target)) focusKey(fallback);
+    if (!focusKey(target)) {
+        const opposite = { "detail-more": "detail-less", "detail-less": "detail-more" }[target];
+        if (!opposite || !focusKey(opposite)) focusKey(fallback);
+    }
     if (selection && document.activeElement?.dataset.key === previous)
         document.activeElement.setSelectionRange(...selection);
     if (pendingFocus || screenChange) {
@@ -743,6 +939,15 @@ window.tvUpdate = function (next) {
     if (state && JSON.stringify(next) === JSON.stringify(state) && !nativeReturnFocus) return;
     state = next;
     render();
+};
+window.tvHidden = function () {
+    lastScreen = "";
+    state = null;
+    if (page === "sample") {
+        page = "settings";
+        sampleFrame.hidden = true;
+        sampleFrame.querySelector("img").removeAttribute("src");
+    }
 };
 function goBack() {
     if (state.screen === "form") {
@@ -766,11 +971,15 @@ function goBack() {
         render();
         return;
     }
+    if (page === "sample") {
+        leaveSample(false);
+        return;
+    }
     if (page === "routes") {
         route("home", "connect");
         return;
     }
-    if (page !== "home") route("home", "settings-nav");
+    if (page !== "home") route("home", settingsOpener);
     else send("quit");
 }
 window.tvNavigate = function (key) {
@@ -827,8 +1036,10 @@ window.tvNavigate = function (key) {
     }
 };
 for (const btn of nav.querySelectorAll("button")) {
+    btn.prepend(icon(btn.dataset.page === "home" ? "play" : "sliders"));
     btn.dataset.key = btn.id;
-    btn.onclick = () => (btn.dataset.page === "home" ? route("home", "connect") : settings(group));
+    btn.onclick = () =>
+        btn.dataset.page === "home" ? route("home", "connect") : settings(group, "settings-nav");
 }
 document.addEventListener("keydown", (e) => {
     if (e.repeat && ["Enter", "Escape", " "].includes(e.key)) {
@@ -841,6 +1052,11 @@ document.addEventListener("keydown", (e) => {
         return;
     }
     if (e.altKey || e.metaKey || e.ctrlKey) return;
+    if (["Select", "Accept", "GoBack", "BrowserBack"].includes(e.key)) {
+        e.preventDefault();
+        if (!e.repeat) window.tvNavigate(e.key === "Select" || e.key === "Accept" ? "Enter" : "Escape");
+        return;
+    }
     if (
         e.key === "Escape" ||
         (e.key.startsWith("Arrow") &&
