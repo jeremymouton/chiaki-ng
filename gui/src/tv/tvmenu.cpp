@@ -110,6 +110,7 @@ TvMenu::TvMenu(QmlMainWindow* window, QObject* root)
     });
     prefs->refreshAudioDevices();
     connect(backend, &QmlBackend::hostsChanged, this, &TvMenu::refresh);
+    connect(backend, &QmlBackend::controllersChanged, this, &TvMenu::refresh);
     connect(backend, &QmlBackend::discoveryEnabledChanged, this, &TvMenu::refresh);
     connect(backend, &QmlBackend::sessionChanged, this, [this](StreamSession *session) {
         if (session) {
@@ -338,6 +339,7 @@ void TvMenu::sendState()
         { "output", QJsonObject { { "width", output.width() }, { "height", output.height() } } },
         { "customEdited", d->customEdited }, { "trialZoom", d->trialZoom }, { "savedZoom", d->savedZoom },
         { "connected", session && session->GetConnected() },
+        { "controller", !backend->qmlControllers().isEmpty() },
         { "pictureShortcut", QKeySequence(Qt::CTRL | Qt::Key_O).toString(QKeySequence::NativeText) },
         { "menuShortcut",
             prefs->streamMenuEnabled() && !backend->qmlControllers().isEmpty()
@@ -630,6 +632,11 @@ bool TvMenu::handleKey(QKeyEvent* key)
         d->shortcutInput = controller ? QStringLiteral("directional") : QStringLiteral("keyboard");
     QString name;
     switch (key->key()) {
+    case Qt::Key_PageUp:
+    case Qt::Key_PageDown:
+        if (!controller || !d->window->livePictureMovement()) return false;
+        name = key->key() == Qt::Key_PageUp ? "PreviousSetting" : "NextSetting";
+        break;
     case Qt::Key_Left:
         name = "ArrowLeft";
         break;

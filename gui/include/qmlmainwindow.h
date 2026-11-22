@@ -178,6 +178,7 @@ public:
     Q_INVOKABLE void removeTvRoute(const QString &id);
     Q_INVOKABLE bool hasTvMenu() const;
     Q_INVOKABLE bool togglePictureMenu();
+    bool livePictureMovement() const;
     Q_INVOKABLE void grabInput();
     Q_INVOKABLE void releaseInput();
     Q_INVOKABLE void requestOverlayUpdate();

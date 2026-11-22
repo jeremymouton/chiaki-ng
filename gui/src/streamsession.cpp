@@ -1264,6 +1264,23 @@ void StreamSession::RetryHaptics(quint64 generation)
 	QTimer::singleShot(retry_delays_ms[haptics_retry_attempt++], this, [this, generation] { RetryHaptics(generation); });
 }
 
+bool StreamSession::SendPictureMovement(const ChiakiControllerState &physical)
+{
+	if (!picture_movement)
+		return false;
+	ChiakiControllerState movement;
+	chiaki_controller_state_set_idle(&movement);
+	movement.left_x = physical.left_x;
+	movement.left_y = physical.left_y;
+	movement.right_x = physical.right_x;
+	movement.right_y = physical.right_y;
+	movement.l2_state = physical.l2_state;
+	movement.r2_state = physical.r2_state;
+	chiaki_controller_state_set_idle(&keyboard_state);
+	chiaki_session_set_controller_state(&session, &movement);
+	return true;
+}
+
 void StreamSession::DpadSendFeedbackState()
 {
 	ChiakiControllerState state;
@@ -1283,6 +1300,8 @@ void StreamSession::DpadSendFeedbackState()
 #if CHIAKI_GUI_ENABLE_STEAMDECK_NATIVE
 	chiaki_controller_state_or(&state, &state, &sdeck_state);
 #endif
+	if (SendPictureMovement(state))
+		return;
 	chiaki_controller_state_or(&state, &state, &keyboard_state);
 	chiaki_controller_state_or(&state, &state, &touch_state);
 
@@ -1339,6 +1358,8 @@ void StreamSession::SendFeedbackState()
 #if CHIAKI_GUI_ENABLE_STEAMDECK_NATIVE
 	chiaki_controller_state_or(&state, &state, &sdeck_state);
 #endif
+	if (SendPictureMovement(state))
+		return;
 	chiaki_controller_state_or(&state, &state, &keyboard_state);
 	chiaki_controller_state_or(&state, &state, &touch_state);
 

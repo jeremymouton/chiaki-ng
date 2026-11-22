@@ -823,7 +823,10 @@ function motionChoices() {
     ];
     const note = el("p", "motion-note", notes[motion.method]);
     note.id = "motion-note";
-    technique.append(el("legend", "", "Method"), selector, note);
+    const methodLabel = el("legend", "", "Method");
+    if (state.screen === "picture" && state.controller)
+        methodLabel.append(el("span", "display-rate", "L1 / R1"));
+    technique.append(methodLabel, selector, note);
     fields.append(target, technique);
     panel.append(fields);
     return panel;
@@ -881,6 +884,7 @@ function live() {
             tools.append(liveLink("Frame generation", "motion",
                 motionSummary(), "motion-" + state.motion.target));
         body.append(tools);
+        if (state.controller) body.append(el("p", "desc", "Move and look with the sticks · L1 / R1 change picture preset"));
     } else if (liveTab === "settings") {
         const links = el("div", "dock-links");
         links.append(liveLink("Framing", "mode", modes[state.trialMode], "trial-" + state.trialMode),
@@ -934,7 +938,8 @@ function live() {
                 el("span", "desc", state.trialZoom.toFixed(2)),
                 button("Zoom +", "zoom-up", "soft", () => send("zoom", { value: Math.min(4, state.trialZoom + 0.05) })));
         }
-        body.append(picks, el("p", "desc", isPreset ? presetNotes[current] : "Framing applies to this session."));
+        const hint = isPreset && state.controller ? "L1 / R1 change preset · " : "";
+        body.append(picks, el("p", "desc", isPreset ? hint + presetNotes[current] : "Framing applies to this session."));
         if (isPreset && state.source?.width && state.output?.width) {
             body.append(el("p", "desc", `Stream ${state.source.width} × ${state.source.height} → Output ${state.output.width} × ${state.output.height}`));
         }
@@ -1174,6 +1179,17 @@ window.tvNavigate = function (key, input = "directional") {
     pictureInput = input;
     if (!state) return;
     document.body.classList.add("directional");
+    if (key === "PreviousSetting" || key === "NextSetting") {
+        if (state.screen !== "picture" || editing) return;
+        const step = key === "NextSetting" ? 1 : -1;
+        if (liveTab === "motion" && state.motion) cycleMotion(step);
+        if (liveTab === "detail" || liveTab === "preset") {
+            const value = (state.trial + step + presets.length) % presets.length;
+            if (liveTab === "preset") pendingFocus = "trial-" + value;
+            send("trial", { value });
+        }
+        return;
+    }
     if (movingLens && state.screen === "picture" && state.lens && document.activeElement?.dataset.key === "lens-move") {
         const steps = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
         if (steps[key]) {

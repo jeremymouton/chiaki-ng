@@ -1,4 +1,5 @@
 #include "qmlcontroller.h"
+#include "qmlmainwindow.h"
 
 #include <QTimer>
 #include <QKeyEvent>
@@ -24,7 +25,7 @@ static QVector<QPair<uint32_t, Qt::Key>> key_map = {
     { CHIAKI_CONTROLLER_BUTTON_R3, Qt::Key_F2},
 };
 
-QmlController::QmlController(Controller *c, uint32_t shortcut, QObject *t, QObject *parent)
+QmlController::QmlController(Controller *c, uint32_t shortcut, QmlMainWindow *t, QObject *parent)
     : QObject(parent)
     , target(t)
     , escape_shortcut(shortcut)
@@ -32,6 +33,10 @@ QmlController::QmlController(Controller *c, uint32_t shortcut, QObject *t, QObje
 {
     repeat_timer = new QTimer(this);
     connect(repeat_timer, &QTimer::timeout, this, [this]() {
+        if (repeating_stick && target->livePictureMovement()) {
+            repeat_timer->stop();
+            return;
+        }
         if (!repeat_running++)
             repeat_timer->start(80);
         sendKey(pressed_key);
@@ -43,21 +48,36 @@ QmlController::QmlController(Controller *c, uint32_t shortcut, QObject *t, QObje
         auto state = controller->GetState();
         auto buttons = state.buttons;
 
-        if (state.left_x > 30000)
-            buttons |= CHIAKI_CONTROLLER_BUTTON_DPAD_RIGHT;
-        else if (state.left_x < -30000)
-            buttons |= CHIAKI_CONTROLLER_BUTTON_DPAD_LEFT;
+        const bool live_picture = target->livePictureMovement();
+        if (!live_picture) {
+            if (state.left_x > 30000)
+                buttons |= CHIAKI_CONTROLLER_BUTTON_DPAD_RIGHT;
+            else if (state.left_x < -30000)
+                buttons |= CHIAKI_CONTROLLER_BUTTON_DPAD_LEFT;
+            if (state.left_y > 30000)
+                buttons |= CHIAKI_CONTROLLER_BUTTON_DPAD_DOWN;
+            else if (state.left_y < -30000)
+                buttons |= CHIAKI_CONTROLLER_BUTTON_DPAD_UP;
+        }
 
-        if (state.left_y > 30000)
-            buttons |= CHIAKI_CONTROLLER_BUTTON_DPAD_DOWN;
-        else if (state.left_y < -30000)
-            buttons |= CHIAKI_CONTROLLER_BUTTON_DPAD_UP;
-
+        const bool menu_chord = escape_shortcut && (buttons & escape_shortcut) == escape_shortcut;
+        if (!live_picture || menu_chord)
+            preview_shoulders = 0;
         for (auto &k : std::as_const(key_map)) {
             const bool pressed = buttons & k.first;
             const bool old_pressed = old_buttons & k.first;
+            if (live_picture && (k.first == CHIAKI_CONTROLLER_BUTTON_L1 || k.first == CHIAKI_CONTROLLER_BUTTON_R1)) {
+                // Commit a shoulder tap on release so the menu chord can consume it first.
+                if (pressed && !old_pressed && !menu_chord) preview_shoulders |= k.first;
+                if (!pressed && (preview_shoulders & k.first)) {
+                    preview_shoulders &= ~k.first;
+                    sendKey(k.second);
+                }
+                continue;
+            }
             if (pressed && !old_pressed) {
                 pressed_key = k.second;
+                repeating_stick = !(state.buttons & k.first);
                 sendKey(pressed_key);
                 repeat_running = 0;
                 if (k.first & (CHIAKI_CONTROLLER_BUTTON_DPAD_UP | CHIAKI_CONTROLLER_BUTTON_DPAD_DOWN |

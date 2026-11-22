@@ -2759,12 +2759,21 @@ bool QmlMainWindow::togglePictureMenu()
     return false;
 }
 
+bool QmlMainWindow::livePictureMovement() const
+{
+#ifdef CHIAKI_HAVE_TV_MENU
+    return tv_menu && tv_menu->pictureOpen() && grab_input == 1 && has_video;
+#else
+    return false;
+#endif
+}
+
 void QmlMainWindow::grabInput()
 {
     setCursor(Qt::ArrowCursor);
     grab_input++;
     if (session)
-        session->BlockInput(grab_input);
+        session->BlockInput(grab_input, livePictureMovement());
 }
 
 void QmlMainWindow::releaseInput()
@@ -2775,7 +2784,7 @@ void QmlMainWindow::releaseInput()
     if (!grab_input && has_video && settings->GetHideCursor())
         setCursor(Qt::BlankCursor);
     if (session)
-        session->BlockInput(grab_input);
+        session->BlockInput(grab_input, livePictureMovement());
 }
 
 void QmlMainWindow::requestOverlayUpdate()

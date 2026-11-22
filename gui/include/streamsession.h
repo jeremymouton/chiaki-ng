@@ -176,6 +176,7 @@ class StreamSession : public QObject
 #endif
 		bool allow_unmute;
 		int input_block;
+		bool picture_movement = false;
 		QString host;
 		int audio_volume;
 		double measured_bitrate = 0;
@@ -378,7 +379,11 @@ class StreamSession : public QObject
 		void DrainMicRingBuffer();
 		void ReadMic(const QByteArray &micdata);
 
-		void BlockInput(bool block) { input_block = block ? 1 : 2; SendFeedbackState(); }
+		void BlockInput(bool block, bool allow_picture_movement = false) {
+			input_block = block ? 1 : 2;
+			picture_movement = block && allow_picture_movement;
+			SendFeedbackState();
+		}
 
 	signals:
 		void FfmpegFrameAvailable();
@@ -403,6 +408,7 @@ class StreamSession : public QObject
 	private slots:
 		void UpdateGamepads();
 		void DpadSendFeedbackState();
+		bool SendPictureMovement(const ChiakiControllerState &physical);
 		void SendFeedbackState();
 };
 
