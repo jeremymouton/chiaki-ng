@@ -2678,9 +2678,8 @@ QmlMainWindow::~QmlMainWindow()
 void QmlMainWindow::updateWindowType(WindowType type)
 {
     switch (type) {
+    case WindowType::LauncherWindow:
     case WindowType::SelectedResolution:
-        setVideoMode(VideoMode::Normal);
-        break;
     case WindowType::CustomResolution:
         setVideoMode(VideoMode::Normal);
         break;

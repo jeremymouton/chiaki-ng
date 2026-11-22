@@ -857,13 +857,14 @@ static const QMap<WindowType, QString> window_type_values = {
 	{ WindowType::AdjustableResolution, "Adjust Manually"},
 	{ WindowType::Fullscreen, "Fullscreen" },
 	{ WindowType::Zoom, "Zoom" },
-	{ WindowType::Stretch, "Stretch" }
+	{ WindowType::Stretch, "Stretch" },
+	{ WindowType::LauncherWindow, "Launcher Window" }
 };
 
 WindowType Settings::GetWindowType() const
 {
-	auto v = settings.value("settings/window_type", window_type_values[WindowType::Fullscreen]).toString();
-	return window_type_values.key(v, WindowType::Fullscreen);
+	const auto value = settings.value("settings/window_type").toString();
+	return window_type_values.key(value, WindowType::LauncherWindow);
 }
 
 void Settings::SetWindowType(WindowType type)

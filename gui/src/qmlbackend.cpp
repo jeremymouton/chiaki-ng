@@ -2418,15 +2418,16 @@ void QmlBackend::applyStartupWindowSizing()
         return;
 
     const auto &connect_info = session_info;
-    if (window->windowState() == Qt::WindowFullScreen)
+    const auto type = settings->GetWindowType();
+    if (window->windowState() == Qt::WindowFullScreen || (type == WindowType::LauncherWindow && !window->directStream()))
         return;
 
-    if(settings->GetWindowType() == WindowType::CustomResolution)
+    if(type == WindowType::CustomResolution)
     {
         window->resize(settings->GetCustomResolutionWidth(), settings->GetCustomResolutionHeight());
         window->setMaximumSize(QSize(settings->GetCustomResolutionWidth(), settings->GetCustomResolutionHeight()));
     }
-    else if(settings->GetWindowType() == WindowType::AdjustableResolution)
+    else if(type == WindowType::AdjustableResolution)
     {
         window->normalTime();
         if(!settings->GetStreamGeometry().isEmpty())

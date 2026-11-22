@@ -74,6 +74,10 @@
     "group": "Picture",
     "options": [
       {
+        "value": 6,
+        "label": "Keep launcher window"
+      },
+      {
         "value": 0,
         "label": "Match source"
       },

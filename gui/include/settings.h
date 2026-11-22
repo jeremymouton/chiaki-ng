@@ -81,7 +81,8 @@ enum class WindowType {
 	AdjustableResolution,
 	Fullscreen,
 	Zoom,
-	Stretch
+	Stretch,
+	LauncherWindow
 };
 
 enum class PlaceboUpscaler {
