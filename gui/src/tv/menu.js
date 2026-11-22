@@ -21,7 +21,7 @@ const presetNotes = [
     "Uses the larger FSRCNNX model when the image is enlarged enough.",
     "Uses your advanced picture settings.",
 ];
-const presets = catalog.videoPreset.options.map((x) => x.label);
+const presets = catalog.videoPreset.options;
 
 const modes = ["Fit", "Stretch", "Zoom"];
 const paths = {
@@ -217,7 +217,16 @@ function home() {
     hero.append(copy);
     const quick = el("section", "quick"),
         tiles = el("div", "tiles");
+    const consoleType = host?.ps5 === false ? "PS4" : "PS5";
+    const connection = host?.route === "PlayStation Network" ? "Remote" : "Local";
+    const profile = connection + consoleType;
     tiles.append(
+        tile("Stream settings", "Stream", valueLabel("resolution" + profile) + " · " +
+            valueLabel("fps" + profile), "stream", () => {
+                streamConsole = consoleType;
+                streamRoute = connection;
+                settings("Stream", "Stream settings");
+            }),
         tile("Picture settings", "Picture", valueLabel("videoPreset"), "picture", () =>
             settings("Picture", "Picture settings"),
         ),
@@ -276,12 +285,58 @@ function valueLabel(key) {
 }
 function openEditor(key) {
     editorSource = "set-" + key;
+    if (editing === key) {
+        goBack();
+        return;
+    }
     editing = key;
     pendingFocus = catalog[key].step ? "number" : "option-" + state.values[key];
     render();
 }
 function setValue(key, value) {
     send(state.screen === "picture" ? "customSetting" : "setting", { key, value });
+}
+function choiceStrip(label, prefix, choices, current, choose) {
+    const strip = el("div", "choice-strip");
+    strip.setAttribute("role", "group");
+    strip.setAttribute("aria-label", label);
+    for (const { value, label: text } of choices) {
+        const pick = button(text, prefix + value, "", () => {
+            pick.focus({ preventScroll: true });
+            choose(value);
+        });
+        pick.setAttribute("aria-pressed", String(value === current));
+        strip.append(pick);
+    }
+    return strip;
+}
+
+function quickSetting(key) {
+    const rule = catalog[key], value = state.values[key];
+    const bitrate = key.startsWith("bitrate");
+    const name = bitrate ? "Bitrate" : rule.label;
+    const block = el("fieldset", "choice-setting");
+    block.append(el("legend", "", name));
+    const rates = [0, 15000, 30000, 50000];
+    const choices = bitrate ? rates.map(value => ({
+        value, label: value ? value / 1000 + " Mbps" : "Auto",
+    })) : options(key);
+    const strip = choiceStrip(name, "pick-" + key + "-", choices, value, next => {
+        if (next !== value) setValue(key, next);
+        if (editing) { editing = ""; render(); }
+    });
+    if (bitrate) {
+        const custom = !rates.includes(value);
+        const edit = button(custom ? value / 1000 + " Mbps · Edit" : "Custom…",
+            "set-" + key, "", () => openEditor(key));
+        edit.setAttribute("aria-expanded", String(editing === key));
+        edit.setAttribute("aria-pressed", String(custom));
+        strip.append(edit);
+    }
+    block.append(strip);
+    const help = key === "videoPreset" ? presetNotes[value] : rule.help;
+    if (help) block.append(el("p", "setting-help", help));
+    return block;
 }
 const scalerDescriptions = {
     "GPU sampling": "Uses the graphics hardware’s built-in sampling. Fast and simple.",
@@ -331,6 +386,7 @@ function row(key) {
         b.append(el("span", "switch"));
     } else {
         const value = valueLabel(key);
+        b.setAttribute("aria-expanded", String(editing === key));
         if (rule.help) b.setAttribute("aria-label", rule.label + ", " + value);
         b.append(el("span", "value", value + "  ›"));
     }
@@ -574,17 +630,19 @@ function section() {
     const host = currentHost();
     if (group === "Stream") {
         if (!streamConsole) streamConsole = host?.ps5 === false ? "PS4" : "PS5";
-        const bar = el("div", "selects");
-        for (const v of ["PS5", "PS4", "Local", "Remote"]) {
-            const b = button(v, "stream-" + v, "chip", () => {
-                if (v.startsWith("PS")) streamConsole = v;
-                else streamRoute = v;
+        const bar = el("div", "stream-profile");
+        for (const [label, values, current] of [
+            ["Console", ["PS5", "PS4"], streamConsole], ["Connection", ["Local", "Remote"], streamRoute],
+        ]) {
+            const choices = values.map(value => ({ value, label: value }));
+            bar.append(choiceStrip(label, "stream-", choices, current, value => {
+                if (label === "Console") streamConsole = value;
+                else streamRoute = value;
+                editing = "";
                 render();
-            });
-            b.setAttribute("aria-pressed", String(v === streamConsole || v === streamRoute));
-            bar.append(b);
+            }));
         }
-        body.insertBefore(bar, list);
+        intro.append(bar);
     }
     if (group === "Consoles") {
         const b = nativeRow("Find consoles on this network", "discovery", () => send("discovery"));
@@ -655,6 +713,7 @@ function section() {
                 ),
             );
             list.append(r);
+            if (editing === key) editor(list);
             if (state.motion) {
                 const toggle = nativeRow("Frame generation", "motion-picker", () => {
                     motionOpen = !motionOpen;
@@ -672,7 +731,10 @@ function section() {
         }
         if (group === "Picture" && !expandedPicture && !["videoPreset", "vSyncEnabled"].includes(key))
             continue;
-        list.append(row(key));
+        const quick = group === "Stream" && /^(resolution|fps|codec|bitrate)(Local|Remote)/.test(key)
+            || key === "videoPreset" || (group !== "Advanced picture" && rule.options?.length <= 4);
+        list.append(quick ? quickSetting(key) : row(key));
+        if (editing === key) editor(list);
     }
     if (group === "Picture") {
         if (expandedPicture) {
@@ -686,6 +748,7 @@ function section() {
             "quiet expand",
             () => {
                 expandedPicture = !expandedPicture;
+                editing = "";
                 pendingFocus = "expand-picture";
                 render();
             },
@@ -712,28 +775,22 @@ function section() {
     layout.append(body);
     main.append(layout);
 }
-function editor(container = main) {
+function editor(container) {
     const key = editing,
         rule = catalog[key],
         body = el("section", "editor"),
         list = el("div", "list");
-    if (container === main) body.append(title(rule.label, goBack));
+    const inSettings = state.screen === "home";
+    if (inSettings) body.classList.add("inline-editor");
     if (rule.help) {
         const note = el("p", "desc editor-help", rule.help);
         note.id = "editor-help";
         body.append(note);
     }
-    if (key === "videoPreset")
-        body.append(
-            el("p", "desc", "During a stream, open Picture to compare these presets on the playing image."),
-        );
-    if (key === "rendererBackend")
-        body.append(el("p", "desc", "Restart Chiaki TV to use the selected graphics backend."));
     if (rule.options || rule.devices) {
         for (const o of options(key)) {
             const b = button("", "option-" + o.value, "option", () => {
                 setValue(key, o.value);
-                goBack();
             });
             const help = o.help || (/scaler$/.test(key) ? scalerDescriptions[o.label] : "");
             settingLabel(b, o.label, help);
@@ -742,19 +799,23 @@ function editor(container = main) {
         }
     } else {
         const field = el("input");
+        const bitrate = key.startsWith("bitrate");
+        const scale = bitrate ? 1000 : 1;
         field.type = "number";
-        field.min = rule.min;
-        field.max = rule.max;
-        field.step = rule.step;
-        field.value = numericValue(key);
+        field.min = rule.min / scale;
+        field.max = rule.max / scale;
+        field.step = rule.step / scale;
+        field.value = Number(numericValue(key)) / scale;
         field.dataset.key = "number";
-        field.setAttribute("aria-label", rule.label);
+        field.dataset.setting = key;
+        field.setAttribute("aria-label", bitrate ? "Custom bitrate in Mbps" : rule.label);
         if (rule.help) field.setAttribute("aria-describedby", "editor-help");
         const controls = el("div", "selects");
         const move = (dir) => {
-            dir > 0 ? field.stepUp() : field.stepDown();
+            dir > 0 ? field.stepUp(scale) : field.stepDown(scale);
             if (field.reportValidity() && state.screen === "picture") setValue(key, Number(field.value));
         };
+        if (bitrate) controls.append(el("span", "setting-help", "Mbps"));
         controls.append(
             button("−", "decrease", "soft", () => move(-1)),
             field,
@@ -762,7 +823,7 @@ function editor(container = main) {
         );
         const save = () => {
             if (field.reportValidity() && field.value !== "") {
-                setValue(key, Number(field.value));
+                setValue(key, bitrate ? Math.round(Number(field.value) * scale) : Number(field.value));
                 goBack();
             }
         };
@@ -775,6 +836,7 @@ function editor(container = main) {
         list.append(controls, button(state.screen === "picture" ? "Apply" : "Save", "save", "primary", save));
     }
     body.append(list);
+    if (inSettings) body.append(button(rule.step ? "Cancel" : "Done", "editor-done", "quiet", goBack));
     container.append(body);
 }
 function routes() {
@@ -805,6 +867,7 @@ function advancedPicker() {
     for (const name of advancedGroups) {
         const b = button(name, "category-" + name, "chip", () => {
             advancedGroup = name;
+            editing = "";
             render();
         });
         b.setAttribute("aria-pressed", String(name === advancedGroup));
@@ -820,7 +883,9 @@ function advancedAvailable(key, rule) {
 }
 function cycleMotion(step) {
     const { method, methods } = state.motion;
-    send("frameMethod", { value: (method + step + methods.length) % methods.length });
+    const value = (method + step + methods.length) % methods.length;
+    if (document.activeElement?.dataset.key?.startsWith("method-")) pendingFocus = "method-" + value;
+    send("frameMethod", { value });
 }
 
 function motionSummary() {
@@ -851,18 +916,9 @@ function motionChoices() {
     target.append(targetLabel, choices, el("p", "motion-note", rateNote));
 
     const technique = el("fieldset");
-    const selector = el("div", "motion-method");
-    const previous = button("", "motion-method-prev", "", () => cycleMotion(-1));
-    const method = button(motion.methods[motion.method], "motion-method", "", () => cycleMotion(1));
-    previous.append(icon("back"));
-    method.append(icon("next"));
-    previous.setAttribute("aria-label", "Previous method. Current method: " + motion.methods[motion.method]);
-    method.setAttribute("aria-label", motion.methods[motion.method] + ". Next method");
-    previous.title = "Previous method";
-    method.title = "Next method";
-    previous.setAttribute("aria-describedby", "motion-note");
-    method.setAttribute("aria-describedby", "motion-note");
-    selector.append(previous, method);
+    const selector = choiceStrip("Frame generation method", "method-",
+        motion.methods.map((label, value) => ({ label, value })), motion.method,
+        value => send("frameMethod", { value }));
     const notes = [
         "Tracks moving objects. Unreliable turns can drop to source FPS.",
         "Moves the whole image during a pan. Independent motion can stay at source FPS.",
@@ -870,9 +926,10 @@ function motionChoices() {
     ];
     const note = el("p", "motion-note", notes[motion.method]);
     note.id = "motion-note";
+    selector.setAttribute("aria-describedby", note.id);
     const methodLabel = el("legend", "", "Method");
-    if (state.screen === "picture" && state.controller)
-        methodLabel.append(el("span", "display-rate", "L1 / R1"));
+    if (state.screen === "picture")
+        methodLabel.append(el("span", "display-rate", state.controller ? "L1 / R1" : "[ / ]"));
     technique.append(methodLabel, selector, note);
     fields.append(target, technique);
     panel.append(fields);
@@ -896,15 +953,23 @@ function live() {
     const dirty = state.customEdited || state.motionEdited || state.savedZoom !== state.trialZoom ||
         state.savedDetail !== state.trialDetail || state.saved !== state.trial || state.savedMode !== state.trialMode;
     const top = el("header", "dock-head");
-    const titles = { detail: "Live picture", preset: "Picture preset", motion: "Frame generation",
-        settings: "More settings", advanced: "Advanced picture", category: advancedGroup, mode: "Framing", stream: "Stream controls" };
-    if (liveHistory.length || editing) {
-        const back = button("", "live-back", "quiet dock-back", goBack);
-        back.setAttribute("aria-label", "Back");
-        back.append(icon("back"));
-        top.append(back);
+    top.append(el("h1", "sr-only", "Live picture"));
+    const sections = [["detail", "Picture"], ...(state.motion ? [["motion", "Motion"]] : []), ["settings", "More"]];
+    const activeTab = sections.some(([id]) => id === liveTab) ? liveTab : "settings";
+    const tabs = el("nav", "picture-nav");
+    tabs.setAttribute("aria-label", "Live picture");
+    for (const [id, label] of sections) {
+        const item = button(label, "tab-" + id, "", () => {
+            liveTab = id;
+            editing = "";
+            liveHistory = [];
+            pendingFocus = "tab-" + id;
+            render();
+        });
+        item.setAttribute("aria-current", String(activeTab === id));
+        tabs.append(item);
     }
-    top.append(el("h1", "", editing ? catalog[editing].label : titles[liveTab]));
+    top.append(tabs);
     const stats = button("FPS", "stats", "hud-switch", () =>
         send("playSetting", { key: "showStreamStats", value: !state.values.showStreamStats }));
     stats.setAttribute("aria-label", "FPS and stream statistics");
@@ -919,24 +984,34 @@ function live() {
     main.append(top);
 
     const body = el("section", "dock-body");
+    if (liveHistory.length || editing) {
+        const titles = { advanced: "Advanced picture", category: advancedGroup, mode: "Framing", stream: "Stream controls" };
+        const subhead = el("div", "dock-subhead");
+        const back = button("", "live-back", "quiet dock-back", goBack);
+        back.setAttribute("aria-label", "Back");
+        back.append(icon("back"));
+        subhead.append(back, el("h1", "", editing ? catalog[editing].label : titles[liveTab]));
+        body.append(subhead);
+    }
     if (editing) {
         editor(body);
     } else if (liveTab === "detail") {
-        const tools = el("div", "quick-picture");
-        const detail = el("div", "quick-detail");
+        const header = el("div", "preset-head");
+        header.append(el("h2", "", "Picture preset"));
+        const detail = el("div", "detail-line");
         detail.append(el("span", "live-label", "Fine detail"),
-            detailStepper(state.trialDetail, (value) => send("detail", { value })));
-        tools.append(detail, liveLink("Picture preset", "preset", presets[state.trial], "trial-" + state.trial));
-        if (state.motion)
-            tools.append(liveLink("Frame generation", "motion",
-                motionSummary(), "motion-" + state.motion.target));
-        body.append(tools);
-        if (state.controller) body.append(el("p", "desc", "Move and look with the sticks · L1 / R1 change picture preset"));
+            detailStepper(state.trialDetail, value => send("detail", { value })));
+        header.append(detail);
+        body.append(header, choiceStrip("Picture preset", "trial-", presets, state.trial,
+            value => send("trial", { value })), el("p", "motion-note", presetNotes[state.trial]));
+        body.append(el("p", "motion-note", state.controller ? "Move and look with the sticks · L1 / R1 change preset" : "[ / ] cycle presets"));
     } else if (liveTab === "settings") {
         const links = el("div", "dock-links");
         links.append(liveLink("Framing", "mode", modes[state.trialMode], "trial-" + state.trialMode),
             liveLink("Advanced picture", "advanced"), liveLink("Stream controls", "stream"));
         body.append(links);
+        if (state.source?.width && state.output?.width)
+            body.append(el("p", "desc", `Stream ${state.source.width} × ${state.source.height} → Output ${state.output.width} × ${state.output.height}`));
     } else if (liveTab === "advanced") {
         const groups = el("div", "dock-groups");
         for (const group of advancedGroups) {
@@ -972,30 +1047,22 @@ function live() {
             button("Disconnect", "disconnect", "soft", () => send("disconnect")));
         body.append(controls);
     } else {
-        const isPreset = liveTab === "preset";
-        const picks = el("div", "presets"), current = isPreset ? state.trial : state.trialMode;
-        (isPreset ? presets : modes).forEach((label, i) => {
-            const pick = button(label, "trial-" + i, "chip", () =>
-                send(isPreset ? "trial" : "mode", { value: i }));
-            pick.setAttribute("aria-pressed", String(current === i));
-            picks.append(pick);
-        });
-        if (!isPreset && current === 2) {
-            picks.append(button("Zoom −", "zoom-down", "soft", () => send("zoom", { value: Math.max(-1, state.trialZoom - 0.05) })),
+        const current = state.trialMode;
+        const picks = choiceStrip("Framing", "trial-", modes.map((label, value) => ({ label, value })),
+            current, value => send("mode", { value }));
+        body.append(picks);
+        if (current === 2) {
+            const zoom = el("div", "selects");
+            zoom.append(button("Zoom −", "zoom-down", "soft", () => send("zoom", { value: Math.max(-1, state.trialZoom - 0.05) })),
                 el("span", "desc", state.trialZoom.toFixed(2)),
                 button("Zoom +", "zoom-up", "soft", () => send("zoom", { value: Math.min(4, state.trialZoom + 0.05) })));
+            body.append(zoom);
         }
-        const hint = isPreset && state.controller ? "L1 / R1 change preset · " : "";
-        body.append(picks, el("p", "desc", isPreset ? hint + presetNotes[current] : "Framing applies to this session."));
-        if (isPreset && state.source?.width && state.output?.width) {
-            body.append(el("p", "desc", `Stream ${state.source.width} × ${state.source.height} → Output ${state.output.width} × ${state.output.height}`));
-        }
+        body.append(el("p", "desc", "Framing applies to this session."));
     }
     main.append(body);
     const foot = el("footer", "dock-foot");
     comparisonControls(main, foot, false);
-    if (liveTab === "detail")
-        foot.append(button("More settings", "tools", "quiet", () => openLive("settings", "tools", "tab-advanced")));
     if (dirty) {
         const saved = button(state.original ? "Show preview" : "Show saved", "compare", "quiet", () => send("compare"));
         saved.setAttribute("aria-pressed", String(state.original));
@@ -1091,6 +1158,7 @@ function render() {
         beforeScroll = window.scrollY,
         panelScroll = main.scrollTop,
         liveScroll = main.querySelector(".dock-body")?.scrollTop || 0;
+    const numberField = main.querySelector("input[data-key=number]");
     const selection =
         active?.tagName === "INPUT" && ["text", "password"].includes(active.type)
             ? [active.selectionStart, active.selectionEnd]
@@ -1130,19 +1198,20 @@ function render() {
     if (state.screen === "form") formPage();
     else if (state.screen === "picture") live();
     else if (sampling) sample();
-    else if (editing) editor();
     else if (page === "home") home();
     else if (page === "routes") routes();
     else section();
+    if (numberField && !screenChange && numberField.dataset.setting === editing && !pendingFocus) {
+        const field = main.querySelector("input[data-key=number]");
+        if (field) field.value = numberField.value;
+    }
     const fallback =
         state.screen === "form"
             ? main.querySelector(focusable)?.dataset.key
             : state.screen === "picture"
               ? liveTab === "detail"
-                  ? state.trialDetail < 100
-                      ? "detail-more"
-                      : "detail-less"
-                  : "live-back"
+                  ? "trial-" + state.trial
+                  : liveHistory.length || editing ? "live-back" : "tab-" + liveTab
               : sampling
                 ? sampleTrial < 100
                     ? "detail-more"
@@ -1230,9 +1299,9 @@ window.tvNavigate = function (key, input = "directional") {
         if (state.screen !== "picture" || editing) return;
         const step = key === "NextSetting" ? 1 : -1;
         if (liveTab === "motion" && state.motion) cycleMotion(step);
-        if (liveTab === "detail" || liveTab === "preset") {
+        if (liveTab === "detail") {
             const value = (state.trial + step + presets.length) % presets.length;
-            if (liveTab === "preset") pendingFocus = "trial-" + value;
+            if (document.activeElement?.dataset.key?.startsWith("trial-")) pendingFocus = "trial-" + value;
             send("trial", { value });
         }
         return;
@@ -1269,9 +1338,14 @@ window.tvNavigate = function (key, input = "directional") {
     const dir = key.slice(5),
         horizontal = dir === "Left" || dir === "Right",
         sign = dir === "Left" || dir === "Up" ? -1 : 1;
-    if (horizontal && cur?.closest(".motion-method")) {
-        cycleMotion(sign);
-        return;
+    const strip = cur?.closest(".choice-strip, .picture-nav, .motion-rates");
+    if (horizontal && strip) {
+        const buttons = [...strip.querySelectorAll("button:not([disabled])")];
+        const next = buttons[buttons.indexOf(cur) + sign];
+        if (next) {
+            next.focus();
+            return;
+        }
     }
     if (horizontal && cur?.dataset.key === "divider") {
         cur.value = Math.max(0, Math.min(100, Number(cur.value) + sign * 5));
@@ -1327,6 +1401,11 @@ document.addEventListener("keydown", (e) => {
         return;
     }
     if (e.altKey || e.metaKey || e.ctrlKey) return;
+    if (state?.screen === "picture" && !editing && ["detail", "motion"].includes(liveTab) && ["[", "]"].includes(e.key)) {
+        e.preventDefault();
+        if (!e.repeat) window.tvNavigate(e.key === "[" ? "PreviousSetting" : "NextSetting", "keyboard");
+        return;
+    }
     if (["Select", "Accept", "GoBack", "BrowserBack"].includes(e.key)) {
         e.preventDefault();
         if (!e.repeat) window.tvNavigate(e.key === "Select" || e.key === "Accept" ? "Enter" : "Escape");

@@ -439,6 +439,83 @@
     .list {
         display: grid;
     }
+    .choice-strip, .picture-nav {
+        display: flex;
+        gap: 3px;
+        flex-wrap: wrap;
+        align-items: center;
+    }
+    .choice-strip button, .picture-nav button {
+        padding: 0.35rem 0.76rem;
+        min-height: max(44px, 2.35rem);
+        border-radius: 0.42rem;
+        font-size: 0.93rem;
+        font-weight: 560;
+        line-height: 1.2;
+    }
+    .choice-strip button {
+        text-align: center;
+        color: #d9dae9;
+        background: var(--color-panel);
+        border: 1px solid var(--color-line);
+    }
+    .choice-strip button[aria-pressed="true"], .choice-strip button[aria-pressed="true"]:hover {
+        color: #171824;
+        background: #dedfff;
+        border-color: #dedfff;
+    }
+    .choice-setting {
+        min-width: 0;
+        position: relative;
+        margin: 0;
+        padding: 0 0 0.85rem;
+    }
+    .choice-setting legend {
+        width: 100%;
+        padding: 0.75rem 0 0.42rem;
+        border-top: 1px solid var(--color-line);
+        font-weight: 620;
+    }
+    .choice-setting .setting-help { margin-top: 0.45rem; }
+    .stream-profile { display: flex; flex-wrap: wrap; gap: 0.8rem; margin-top: 1.1rem; }
+    .stream-profile .choice-strip { padding: 3px; border: 1px solid var(--color-line); border-radius: 0.55rem; }
+    .stream-profile button { border: 0; background: transparent; }
+    .list > .inline-editor {
+        width: 100%;
+        margin: 0 0 0.7rem;
+        padding: 0.5rem 0.85rem;
+        background: var(--color-panel);
+        border-inline-start: 3px solid var(--color-accent);
+        border-radius: 0 0.5rem 0.5rem 0;
+    }
+    .inline-editor .list { margin: 0; }
+    .inline-editor input { width: 8.5rem; }
+    .picture-nav {
+        flex: 1 1 auto;
+        gap: 0.12rem;
+    }
+    .picture-nav button {
+        color: var(--color-muted);
+        border-radius: 0;
+        padding-inline: 0.8rem;
+        border-bottom: 3px solid transparent;
+    }
+    .picture-nav button[aria-current="true"] {
+        color: var(--color-ink);
+        border-bottom-color: var(--color-accent);
+    }
+    .dock-subhead, .preset-head, .detail-line {
+        display: flex;
+        gap: 0.55rem;
+        align-items: center;
+    }
+    .preset-head { justify-content: space-between; flex-wrap: wrap; margin-bottom: 0.3rem; }
+    .preset-head h2, .dock-subhead h1 { font-size: 1.15rem; letter-spacing: -0.02em; }
+    .dock-head { border-bottom: 1px solid var(--color-line); }
+    .detail-line .step { min-width: 44px; min-height: 44px; }
+    .detail-line .percentage { min-width: 2.6em; }
+    .dock-subhead .dock-back { min-width: 44px; justify-content: center; }
+    .dock-body > .choice-strip button { flex: 1 0 auto; }
     .row,
     .option {
         width: 100%;
@@ -595,6 +672,8 @@
     .motion-disclosure[aria-expanded="true"] .glyph { transform: rotate(-90deg); }
     .motion-fields { display: grid; gap: 0.8rem 1.5rem; padding: 0.25rem 0.15rem; }
     .motion-fields fieldset { min-width: 0; }
+    .motion-fields .choice-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .motion-fields .choice-strip button { height: 100%; padding-inline: 0.3rem; }
     .motion-fields legend {
         width: 100%;
         margin-bottom: 0.3rem;
@@ -602,7 +681,7 @@
         font-weight: 650;
     }
     .display-rate { float: right; color: var(--color-muted); font-weight: 450; }
-    .motion-rates, .motion-method {
+    .motion-rates {
         display: grid;
         padding: 2px;
         border: 1px solid var(--color-line);
@@ -610,8 +689,7 @@
         background: var(--color-panel);
     }
     .motion-rates { grid-template-columns: repeat(5, minmax(44px, 1fr)); }
-    .motion-method { grid-template-columns: 44px 1fr; }
-    .motion-rates button, .motion-method button {
+    .motion-rates button {
         display: flex;
         align-items: center;
         justify-content: center;
@@ -624,8 +702,6 @@
         background: var(--color-accent);
         color: #17172a;
     }
-    .motion-method button:last-child { display: grid; grid-template-columns: 1fr 44px; text-align: center; }
-    .motion-method .glyph { justify-self: center; color: var(--color-accent); width: 0.95rem; }
     .motion-note {
         margin-top: 0.3rem;
         color: var(--color-muted);
@@ -676,13 +752,13 @@
         padding: 4px;
         scrollbar-width: thin;
     }
-    .quick-picture, .dock-links {
+    .dock-links {
         display: grid;
         grid-auto-flow: column;
         grid-auto-columns: minmax(0, 1fr);
         gap: 0.45rem;
     }
-    .quick-detail, .live-link {
+    .live-link {
         position: relative;
         display: flex;
         flex-direction: column;
@@ -698,9 +774,6 @@
     .live-label { color: #c6c6d6; font-size: 0.87rem; }
     .live-link strong { font-size: 1.02rem; line-height: 1.25; }
     .live-link .glyph { position: absolute; right: 0.45rem; top: calc(50% - 0.575rem); }
-    .quick-detail { padding-block: 0.25rem; }
-    .quick-detail .stepper { gap: 0.2rem; }
-    .quick-detail .step { min-width: 44px; min-height: 44px; }
     .hud-switch {
         @apply inline-flex items-center justify-center;
         gap: 0.45rem;
@@ -716,7 +789,6 @@
     .dock-foot { flex-wrap: wrap; border-top: 1px solid var(--color-line); padding-top: 0.28rem; }
     .dock-foot .primary { margin-left: auto; }
     .split-toggle[aria-pressed="true"] .glyph { color: var(--color-accent); }
-    .dock-foot [data-key="tools"] { margin-left: auto; }
     .dock-groups { @apply flex flex-wrap; gap: 0.4rem; }
     .inspect-controls, .lens-tools { display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; }
     .live .inspect-controls .comparison-range { flex: 1 1 160px; min-width: 0; }
@@ -745,10 +817,7 @@
         .dock-head h1 { flex: 1 1 min-content; overflow-wrap: normal; }
         .live:not(.side) #content { scrollbar-width: thin; }
         .live:not(.side) .dock-body { flex: none; overflow: visible; }
-        .quick-picture { grid-template-columns: 1fr 1fr; grid-auto-flow: row; }
-        .quick-detail { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: space-between; }
         .dock-links { grid-auto-flow: row; }
-        .quick-picture .live-link { min-height: 50px; }
         .live #content { padding: 0.45rem 0.7rem; }
     }
     .filter-def {
