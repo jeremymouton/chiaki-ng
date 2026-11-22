@@ -32,7 +32,8 @@
   "vSyncEnabled": {
     "label": "Vertical sync",
     "group": "Picture",
-    "toggle": true
+    "toggle": true,
+    "help": "Times frame presentation to the display refresh to reduce visible tearing."
   },
   "hideCursor": {
     "label": "Hide pointer during play",
@@ -777,27 +778,33 @@
   },
   "placeboFrameMixer": {
     "label": "Frame Mixer",
+    "help": "Blends frames to match the display’s timing when queued playback is active. Direct frame mapping bypasses it.",
     "group": "Advanced picture",
     "options": [
       {
         "value": 0,
-        "label": "None"
+        "label": "None",
+        "help": "Shows one frame at a time at its presentation time."
       },
       {
         "value": 1,
-        "label": "Oversample"
+        "label": "Oversample",
+        "help": "Blends around timing boundaries when the stream and display run at different rates."
       },
       {
         "value": 2,
-        "label": "Hermite"
+        "label": "Hermite",
+        "help": "Uses a rounded transition between frames. Look for softness on moving text."
       },
       {
         "value": 3,
-        "label": "Linear"
+        "label": "Linear",
+        "help": "Crossfades between neighboring frames. Fast objects can show a double edge."
       },
       {
         "value": 4,
-        "label": "Cubic"
+        "label": "Cubic",
+        "help": "Uses a cubic curve across frames for a smoother transition. Check moving edges for trails."
       }
     ]
   },
@@ -1160,11 +1167,12 @@
   },
   "placeboUpscaler": {
     "label": "Upscaler",
+    "help": "Enlarges the stream to fit more screen pixels. Compare sign lettering and overhead wires at 1440p.",
     "group": "Advanced picture",
     "options": [
       {
         "value": 0,
-        "label": "Custom"
+        "label": "GPU sampling"
       },
       {
         "value": 1,
@@ -1196,15 +1204,15 @@
       },
       {
         "value": 8,
-        "label": "EwaLanczos"
+        "label": "EWA Lanczos"
       },
       {
         "value": 9,
-        "label": "EwaLanczosSharp"
+        "label": "EWA Lanczos Sharp"
       },
       {
         "value": 10,
-        "label": "EwaLanczosSharpest"
+        "label": "EWA Lanczos Sharpest"
       },
       {
         "value": 11,
@@ -1222,11 +1230,12 @@
   },
   "placeboPlaneUpscaler": {
     "label": "Plane Upscaler",
+    "help": "Enlarges lower-resolution color in the stream. Check the edges of red signs for color bleed.",
     "group": "Advanced picture",
     "options": [
       {
         "value": 0,
-        "label": "Chosen Upscaler"
+        "label": "Match upscaler"
       },
       {
         "value": 1,
@@ -1258,25 +1267,26 @@
       },
       {
         "value": 8,
-        "label": "EwaLanczos"
+        "label": "EWA Lanczos"
       },
       {
         "value": 9,
-        "label": "EwaLanczosSharp"
+        "label": "EWA Lanczos Sharp"
       },
       {
         "value": 10,
-        "label": "EwaLanczosSharpest"
+        "label": "EWA Lanczos Sharpest"
       }
     ]
   },
   "placeboDownscaler": {
     "label": "Downscaler",
+    "help": "Shrinks the picture when the output is smaller than the stream. Look for shimmer on fences or roof tiles.",
     "group": "Advanced picture",
     "options": [
       {
         "value": 0,
-        "label": "Custom"
+        "label": "GPU sampling"
       },
       {
         "value": 1,
@@ -1314,11 +1324,12 @@
   },
   "placeboPlaneDownscaler": {
     "label": "Plane Downscaler",
+    "help": "Shrinks individual image planes when they need different sizing. Leave this linked for normal playback.",
     "group": "Advanced picture",
     "options": [
       {
         "value": 0,
-        "label": "Chosen Downscaler"
+        "label": "Match downscaler"
       },
       {
         "value": 1,
@@ -1356,6 +1367,7 @@
   },
   "placeboAntiringingStrength": {
     "label": "Anti-ringing Strength",
+    "help": "Reduces bright and dark halos around edges. Stronger settings can soften detail with supported filters.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 1.0,
@@ -1363,11 +1375,13 @@
   },
   "placeboDeinterlaceEnabled": {
     "label": "Enable Deinterlace",
+    "help": "Combines alternating video fields into full frames. A progressive PS5 stream already has full frames.",
     "group": "Advanced picture",
     "toggle": true
   },
   "placeboDeinterlacePreset": {
     "label": "Preset",
+    "help": "Loads the renderer’s standard settings for interlaced video.",
     "group": "Advanced picture",
     "options": [
       {
@@ -1381,23 +1395,28 @@
   },
   "placeboDeinterlaceAlgorithm": {
     "label": "Algorithm",
+    "help": "Chooses how to reconstruct missing lines. Compare moving edges on interlaced footage.",
     "group": "Advanced picture",
     "options": [
       {
         "value": 0,
-        "label": "Weave"
+        "label": "Weave",
+        "help": "Combines the fields directly. Movement can leave comb-like lines."
       },
       {
         "value": 1,
-        "label": "Bob"
+        "label": "Bob",
+        "help": "Expands each field separately. Fine horizontal lines can flicker."
       },
       {
         "value": 2,
-        "label": "Yadif"
+        "label": "Yadif",
+        "help": "Uses nearby fields and lines to reconstruct motion."
       },
       {
         "value": 3,
-        "label": "Bwdif"
+        "label": "Bwdif",
+        "help": "Uses additional filtering to reconstruct detail on moving edges."
       }
     ],
     "requires": {
@@ -1406,6 +1425,7 @@
   },
   "placeboDeinterlaceSkipSpatial": {
     "label": "Skip spatial check",
+    "help": "Skips an extra check against neighboring lines. This saves work but can leave jagged edges.",
     "group": "Advanced picture",
     "toggle": true,
     "requires": {
@@ -1414,11 +1434,13 @@
   },
   "placeboDebandEnabled": {
     "label": "Deband Enabled",
+    "help": "Smooths visible stripes in gradients such as skies. Strong smoothing can erase texture.",
     "group": "Advanced picture",
     "toggle": true
   },
   "placeboDebandPreset": {
     "label": "Deband Preset",
+    "help": "Default loads a standard smoothing profile. Choose Custom to tune the strength or add grain.",
     "group": "Advanced picture",
     "options": [
       {
@@ -1436,6 +1458,7 @@
   },
   "placeboDebandIterations": {
     "label": "Deband Iterations",
+    "help": "Controls how many smoothing passes run. More passes can remove both bands and fine texture.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 16.0,
@@ -1447,6 +1470,7 @@
   },
   "placeboDebandThreshold": {
     "label": "Deband Threshold",
+    "help": "Controls which pixel differences count as a band. Higher values smooth larger differences.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 1000.0,
@@ -1458,6 +1482,7 @@
   },
   "placeboDebandRadius": {
     "label": "Deband Radius",
+    "help": "Sets how far the filter looks around each pixel. A larger radius can tackle wider bands.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 1000.0,
@@ -1469,6 +1494,7 @@
   },
   "placeboDebandGrain": {
     "label": "Deband Grain",
+    "help": "Adds fine noise to hide remaining bands. Check a dark sky while adjusting it.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 1000.0,
@@ -1480,11 +1506,13 @@
   },
   "placeboSigmoidEnabled": {
     "label": "Sigmoidization Enabled",
+    "help": "Changes how bright and dark edges are filtered during enlargement. Check halos around lettering.",
     "group": "Advanced picture",
     "toggle": true
   },
   "placeboSigmoidPreset": {
     "label": "Sigmoid Preset",
+    "help": "Default uses the standard edge response. Custom lets you move and reshape the curve.",
     "group": "Advanced picture",
     "options": [
       {
@@ -1502,6 +1530,7 @@
   },
   "placeboSigmoidCenter": {
     "label": "Sigmoid Center",
+    "help": "Moves the midpoint of the curve that controls how edges look during enlargement.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 1.0,
@@ -1513,6 +1542,7 @@
   },
   "placeboSigmoidSlope": {
     "label": "Sigmoid Slope",
+    "help": "Changes the steepness of the curve. Compare a bright edge against a dark background.",
     "group": "Advanced picture",
     "min": 1.0,
     "max": 20.0,
@@ -1524,11 +1554,13 @@
   },
   "placeboColorAdjustmentEnabled": {
     "label": "Color Adjustment Enabled",
+    "help": "Enables manual changes to brightness, contrast, color and white balance.",
     "group": "Advanced picture",
     "toggle": true
   },
   "placeboColorAdjustmentPreset": {
     "label": "Color Adjustment Preset",
+    "help": "Neutral restores the standard color balance. Choose Custom to adjust individual controls.",
     "group": "Advanced picture",
     "options": [
       {
@@ -1546,6 +1578,7 @@
   },
   "placeboColorAdjustmentBrightness": {
     "label": "Brightness",
+    "help": "Raises or lowers the overall picture level. Watch shadow detail in a dark area.",
     "group": "Advanced picture",
     "min": -1.0,
     "max": 1.0,
@@ -1557,6 +1590,7 @@
   },
   "placeboColorAdjustmentContrast": {
     "label": "Contrast",
+    "help": "Changes the difference between light and dark. Check details in both shadows and highlights.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 100.0,
@@ -1568,6 +1602,7 @@
   },
   "placeboColorAdjustmentSaturation": {
     "label": "Saturation",
+    "help": "Controls color intensity. Lower it for muted colors or raise it for stronger colors.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 100.0,
@@ -1579,6 +1614,7 @@
   },
   "placeboColorAdjustmentHue": {
     "label": "Hue",
+    "help": "Shifts the colors around the color wheel. Skin tones make small changes easy to spot.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 6.28,
@@ -1590,6 +1626,7 @@
   },
   "placeboColorAdjustmentGamma": {
     "label": "Gamma",
+    "help": "Adjusts midtone brightness. Compare faces or pavement in the shade.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 100.0,
@@ -1601,6 +1638,7 @@
   },
   "placeboColorAdjustmentTemperature": {
     "label": "Temperature",
+    "help": "Shifts white balance between cooler blue and warmer amber.",
     "group": "Advanced picture",
     "min": -1.143,
     "max": 5.286,
@@ -1612,11 +1650,13 @@
   },
   "placeboPeakDetectionEnabled": {
     "label": "HDR Peak Detection Enabled",
+    "help": "Measures HDR brightness as the scene changes so tone mapping can adapt to highlights.",
     "group": "Advanced picture",
     "toggle": true
   },
   "placeboPeakDetectionPreset": {
     "label": "Peak Detection Preset",
+    "help": "Chooses the starting settings for HDR brightness measurement. Custom exposes the individual controls.",
     "group": "Advanced picture",
     "options": [
       {
@@ -1638,6 +1678,7 @@
   },
   "placeboPeakDetectionPeakSmoothingPeriod": {
     "label": "Peak Smoothing Period",
+    "help": "Averages HDR brightness over time. Longer smoothing reduces pumping but reacts more slowly.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 1000.0,
@@ -1649,6 +1690,7 @@
   },
   "placeboPeakDetectionSceneThresholdLow": {
     "label": "Scene Threshold Low",
+    "help": "Sets when a brightness change starts speeding up adaptation. Zero disables scene-change detection.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 100.0,
@@ -1660,6 +1702,7 @@
   },
   "placeboPeakDetectionSceneThresholdHigh": {
     "label": "Scene Threshold High",
+    "help": "Sets when a brightness change triggers immediate adaptation. Zero disables scene-change detection.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 100.0,
@@ -1671,6 +1714,7 @@
   },
   "placeboPeakDetectionPeakPercentile": {
     "label": "Peak Percentile",
+    "help": "Sets how much the brightest pixels influence the HDR peak. Lower values let tiny highlights clip.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 100.0,
@@ -1682,6 +1726,7 @@
   },
   "placeboPeakDetectionBlackCutoff": {
     "label": "Black Cutoff",
+    "help": "Keeps near-black pixels and letterbox bars from skewing brightness measurements.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 100.0,
@@ -1693,6 +1738,7 @@
   },
   "placeboPeakDetectionAllowDelayedPeak": {
     "label": "Allow Delayed Peak",
+    "help": "Allows brightness measurements to arrive one frame late. It can save work but cause a flash on cuts.",
     "group": "Advanced picture",
     "toggle": true,
     "requires": {
@@ -1702,11 +1748,13 @@
   },
   "placeboColorMappingEnabled": {
     "label": "Color Mapping Enabled",
+    "help": "Enables controls for adapting the stream’s brightness range and colors to the display.",
     "group": "Advanced picture",
     "toggle": true
   },
   "placeboColorMappingPreset": {
     "label": "Color Mapping Preset",
+    "help": "Chooses a starting profile for display conversion. Custom exposes gamut and tone-mapping controls.",
     "group": "Advanced picture",
     "options": [
       {
@@ -1728,6 +1776,7 @@
   },
   "placeboGamutMappingFunction": {
     "label": "Gamut Mapping Function",
+    "help": "Chooses what happens to colors outside your display’s range. Compare neon signs and saturated reds.",
     "group": "Advanced picture",
     "options": [
       {
@@ -1774,6 +1823,7 @@
   },
   "placeboGamutMappingPerceptualDeadzone": {
     "label": "Perceptual Deadzone",
+    "help": "Sets the range of colors protected from adjustment by perceptual mapping.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 1.0,
@@ -1781,6 +1831,7 @@
   },
   "placeboGamutMappingPerceptualStrength": {
     "label": "Perceptual Strength",
+    "help": "Adjusts how strongly perceptual mapping changes saturation to fit the display.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 1.0,
@@ -1788,6 +1839,7 @@
   },
   "placeboGamutMappingColorimetricGamma": {
     "label": "Colorimetric Gamma",
+    "help": "Balances brightness and color intensity when a color reaches the display’s gamut boundary.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 10.0,
@@ -1795,6 +1847,7 @@
   },
   "placeboGamutMappingSoftClipKnee": {
     "label": "Soft Clip Knee",
+    "help": "Sets where intense colors start rolling off toward the display’s gamut boundary.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 1.0,
@@ -1802,6 +1855,7 @@
   },
   "placeboGamutMappingSoftClipDesat": {
     "label": "Soft Clip Desaturation",
+    "help": "Controls how much color intensity soft clipping removes from extreme colors.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 1.0,
@@ -1809,6 +1863,7 @@
   },
   "placeboGamutMappingLut3dSizeI": {
     "label": "LUT 3D Size I",
+    "help": "Sets the number of brightness steps in the color lookup table. More steps use more memory.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 1024.0,
@@ -1816,6 +1871,7 @@
   },
   "placeboGamutMappingLut3dSizeC": {
     "label": "LUT 3D Size C",
+    "help": "Sets the number of color-intensity steps in the lookup table. More steps use more memory.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 1024.0,
@@ -1823,6 +1879,7 @@
   },
   "placeboGamutMappingLut3dSizeH": {
     "label": "LUT 3D Size h",
+    "help": "Sets the number of hue steps in the color lookup table. More steps use more memory.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 1024.0,
@@ -1830,16 +1887,19 @@
   },
   "placeboGamutMappingLut3dTricubicEnabled": {
     "label": "LUT 3D Tricubic Enabled",
+    "help": "Samples the color lookup table more smoothly. This takes extra rendering work.",
     "group": "Advanced picture",
     "toggle": true
   },
   "placeboGamutMappingGamutExpansionEnabled": {
     "label": "Gamut Expansion Enabled",
+    "help": "Lets the renderer expand colors when the display supports a wider gamut than the stream.",
     "group": "Advanced picture",
     "toggle": true
   },
   "placeboToneMappingFunction": {
     "label": "Tone-mapping Function",
+    "help": "Chooses how HDR highlights fit the display. Compare bright clouds and detail in shaded faces.",
     "group": "Advanced picture",
     "options": [
       {
@@ -1894,6 +1954,7 @@
   },
   "placeboToneMappingKneeAdaptation": {
     "label": "Knee Adaptation",
+    "help": "Controls how much the start of highlight compression follows the scene’s average brightness.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 1.0,
@@ -1901,6 +1962,7 @@
   },
   "placeboToneMappingKneeMinimum": {
     "label": "Knee Minimum",
+    "help": "Sets the earliest point where the adaptive curve can begin compressing highlights.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 0.5,
@@ -1908,6 +1970,7 @@
   },
   "placeboToneMappingKneeMaximum": {
     "label": "Knee Maximum",
+    "help": "Sets the latest point where the adaptive curve can begin compressing highlights.",
     "group": "Advanced picture",
     "min": 0.5,
     "max": 1.0,
@@ -1915,6 +1978,7 @@
   },
   "placeboToneMappingKneeDefault": {
     "label": "Knee Default",
+    "help": "Sets the starting point for highlight compression when scene-average brightness is unavailable.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 1.0,
@@ -1922,6 +1986,7 @@
   },
   "placeboToneMappingKneeOffset": {
     "label": "Knee Offset",
+    "help": "Moves the start of highlight compression on the BT.2390 curve.",
     "group": "Advanced picture",
     "min": 0.5,
     "max": 2.0,
@@ -1929,6 +1994,7 @@
   },
   "placeboToneMappingSlopeTuning": {
     "label": "Slope Tuning",
+    "help": "Adjusts how the spline curve responds to the difference between source and display peak brightness.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 10.0,
@@ -1936,6 +2002,7 @@
   },
   "placeboToneMappingSlopeOffset": {
     "label": "Slope Offset",
+    "help": "Shifts the slope of the spline curve where it transitions into highlight compression.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 1.0,
@@ -1943,6 +2010,7 @@
   },
   "placeboToneMappingSplineContrast": {
     "label": "Spline Contrast",
+    "help": "Higher values preserve more midtone contrast and can lose detail in very bright or dark areas.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 1.5,
@@ -1950,6 +2018,7 @@
   },
   "placeboToneMappingReinhardContrast": {
     "label": "Reinhard Contrast",
+    "help": "Changes the balance of midtone contrast and highlight compression on the Reinhard curve.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 1.0,
@@ -1957,6 +2026,7 @@
   },
   "placeboToneMappingLinearKnee": {
     "label": "Linear Knee",
+    "help": "Sets where the curve stops preserving the original brightness and starts compressing it.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 1.0,
@@ -1964,6 +2034,7 @@
   },
   "placeboToneMappingExposure": {
     "label": "Exposure",
+    "help": "Scales overall brightness with the linear tone-mapping methods.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 10.0,
@@ -1971,37 +2042,45 @@
   },
   "placeboToneMappingInverseToneMappingEnabled": {
     "label": "Inverse Tone-mapping Enabled",
+    "help": "Expands brightness when the display has more highlight range than the source.",
     "group": "Advanced picture",
     "toggle": true
   },
   "placeboToneMappingMetadata": {
     "label": "Tone-mapping Metadata",
+    "help": "Chooses which brightness information from the stream can guide tone mapping.",
     "group": "Advanced picture",
     "options": [
       {
         "value": 0,
-        "label": "Any"
+        "label": "Any",
+        "help": "Uses the available stream metadata."
       },
       {
         "value": 1,
-        "label": "None"
+        "label": "None",
+        "help": "Ignores brightness metadata from the stream."
       },
       {
         "value": 2,
-        "label": "HDR10"
+        "label": "HDR10",
+        "help": "Uses static HDR10 information for the title."
       },
       {
         "value": 3,
-        "label": "HDR10 Plus"
+        "label": "HDR10 Plus",
+        "help": "Uses dynamic HDR10+ information when available."
       },
       {
         "value": 4,
-        "label": "Cie_y"
+        "label": "Cie_y",
+        "help": "Uses scene luminance information when available."
       }
     ]
   },
   "placeboToneMappingToneLutSize": {
     "label": "Tone LUT Size",
+    "help": "Sets how finely the brightness curve is sampled. More entries use more memory.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 4096.0,
@@ -2009,6 +2088,7 @@
   },
   "placeboToneMappingContrastRecovery": {
     "label": "Contrast Recovery",
+    "help": "Restores local contrast that tone mapping can flatten. Check fine texture against bright highlights.",
     "group": "Advanced picture",
     "min": 0.0,
     "max": 2.0,
@@ -2016,6 +2096,7 @@
   },
   "placeboToneMappingContrastSmoothness": {
     "label": "Contrast Smoothness",
+    "help": "Sets the scale of detail used for contrast recovery. Compare textures and halos along edges.",
     "group": "Advanced picture",
     "min": 1.0,
     "max": 32.0,
@@ -2023,6 +2104,7 @@
   },
   "displayTargetPrim": {
     "label": "Target Primaries",
+    "help": "Sets the color gamut the display is expected to reproduce. Use Automatic unless you know the display’s gamut.",
     "group": "Advanced picture",
     "options": [
       {
@@ -2101,6 +2183,7 @@
   },
   "displayTargetTrc": {
     "label": "Target Transfer Characteristics",
+    "help": "Sets the brightness curve expected by the display. Match its current SDR or HDR mode when overriding Automatic.",
     "group": "Advanced picture",
     "options": [
       {
@@ -2175,6 +2258,7 @@
   },
   "displayTargetPeak": {
     "label": "Target peak brightness (nits, 0 for automatic)",
+    "help": "Tells tone mapping how bright the display can get. Enter the peak in nits or use 0 for automatic.",
     "group": "Advanced picture",
     "min": 0,
     "max": 10000.0,
@@ -2182,6 +2266,7 @@
   },
   "displayTargetContrast": {
     "label": "Display contrast (0 for automatic, −1 for infinite)",
+    "help": "Sets the contrast assumed for the display. Use 0 for automatic or −1 for an effectively perfect black level.",
     "group": "Advanced picture",
     "min": -1,
     "max": 1000000.0,

@@ -283,18 +283,57 @@ function openEditor(key) {
 function setValue(key, value) {
     send(state.screen === "picture" ? "customSetting" : "setting", { key, value });
 }
+const scalerDescriptions = {
+    "GPU sampling": "Uses the graphics hardware’s built-in sampling. Fast and simple.",
+    Nearest: "Keeps each pixel square. Gives pixel art crisp blocks and 3D scenes jagged diagonals.",
+    Bilinear: "Blends adjacent pixels. Fast, with a softer image.",
+    Oversample: "Preserves distinct pixels and softens their boundaries at fractional scales.",
+    Bicubic: "Balances smooth edges and visible detail with moderate GPU work.",
+    Gaussian: "Softens transitions. Useful when fine patterns look noisy.",
+    "Catmull Rom": "Keeps edges crisp. Look for light or dark outlines around high-contrast text.",
+    Lanczos: "Retains fine texture. Thin lines can develop halos.",
+    "EWA Lanczos": "Smooths diagonals and curves. The gentlest of the three EWA choices.",
+    "EWA Lanczos Sharp": "A good starting point for 1080p to 1440p. Keeps small text and diagonal edges clear.",
+    "EWA Lanczos Sharpest": "Emphasizes fine detail most. Watch for halos around wires and shimmer as the camera moves.",
+    FSR: "Uses nearby edges to reconstruct and sharpen detail as the image grows.",
+    "FSRCNNX x2 8-0-4-1": "Uses a lighter neural filter above 1.3× enlargement and FSR for smaller increases.",
+    "FSRCNNX x2 16-0-4-1": "Uses a heavier neural filter above 1.3× enlargement. Compare detail and FPS against the lighter version.",
+    Box: "Averages source pixels. Fast, but small diagonal features can look uneven.",
+    Hermite: "Gently smooths the reduced image with little ringing.",
+    Mitchell: "Balances sharpness and smoothing when shrinking the image.",
+    "Match upscaler": "Follows the main enlargement filter for lower-resolution color.",
+    "Match downscaler": "Follows the main reduction filter for individual image planes.",
+};
+
+function settingLabel(control, label, help) {
+    const copy = el("span", "setting-copy");
+    copy.append(el("span", "", label));
+    if (help) {
+        const hint = el("small", "setting-help", help);
+        hint.id = "help-" + control.dataset.key;
+        control.setAttribute("aria-label", label);
+        control.setAttribute("aria-describedby", hint.id);
+        copy.append(hint);
+    }
+    control.append(copy);
+}
+
 function row(key) {
     const rule = catalog[key],
         b = button("", "set-" + key, "row", () => {
             if (rule.toggle) setValue(key, !state.values[key]);
             else openEditor(key);
         });
-    b.append(el("span", "", rule.label));
+    settingLabel(b, rule.label, rule.help);
     if (rule.toggle) {
         b.setAttribute("role", "switch");
         b.setAttribute("aria-checked", String(state.values[key]));
         b.append(el("span", "switch"));
-    } else b.append(el("span", "value", valueLabel(key) + "  ›"));
+    } else {
+        const value = valueLabel(key);
+        if (rule.help) b.setAttribute("aria-label", rule.label + ", " + value);
+        b.append(el("span", "value", value + "  ›"));
+    }
     return b;
 }
 function detailStepper(value, change, edit) {
@@ -679,6 +718,11 @@ function editor(container = main) {
         body = el("section", "editor"),
         list = el("div", "list");
     if (container === main) body.append(title(rule.label, goBack));
+    if (rule.help) {
+        const note = el("p", "desc editor-help", rule.help);
+        note.id = "editor-help";
+        body.append(note);
+    }
     if (key === "videoPreset")
         body.append(
             el("p", "desc", "During a stream, open Picture to compare these presets on the playing image."),
@@ -687,10 +731,12 @@ function editor(container = main) {
         body.append(el("p", "desc", "Restart Chiaki TV to use the selected graphics backend."));
     if (rule.options || rule.devices) {
         for (const o of options(key)) {
-            const b = button(o.label, "option-" + o.value, "option", () => {
+            const b = button("", "option-" + o.value, "option", () => {
                 setValue(key, o.value);
                 goBack();
             });
+            const help = o.help || (/scaler$/.test(key) ? scalerDescriptions[o.label] : "");
+            settingLabel(b, o.label, help);
             b.setAttribute("aria-pressed", String(state.values[key] === o.value));
             list.append(b);
         }
@@ -703,6 +749,7 @@ function editor(container = main) {
         field.value = numericValue(key);
         field.dataset.key = "number";
         field.setAttribute("aria-label", rule.label);
+        if (rule.help) field.setAttribute("aria-describedby", "editor-help");
         const controls = el("div", "selects");
         const move = (dir) => {
             dir > 0 ? field.stepUp() : field.stepDown();
@@ -817,9 +864,9 @@ function motionChoices() {
     method.setAttribute("aria-describedby", "motion-note");
     selector.append(previous, method);
     const notes = [
-        "Smooths moving objects. Fine edges can warp.",
-        "Smooths camera pans. Characters can still judder.",
-        "Blends frames. Fast motion can appear doubled.",
+        "Tracks moving objects. Unreliable turns can drop to source FPS.",
+        "Moves the whole image during a pan. Independent motion can stay at source FPS.",
+        "Crossfades between frames. Fast motion can show a double edge.",
     ];
     const note = el("p", "motion-note", notes[motion.method]);
     note.id = "motion-note";

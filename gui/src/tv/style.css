@@ -449,6 +449,20 @@
         text-align: left;
         border-top: 1px solid var(--color-line);
     }
+    .setting-copy {
+        display: grid;
+        gap: 0.16rem;
+        min-width: 0;
+    }
+    .setting-help {
+        max-width: 64ch;
+        color: var(--color-muted);
+        font-size: 0.86rem;
+        line-height: 1.4;
+        font-weight: 400;
+    }
+    .row[aria-describedby] .value { flex: 0 0 auto; max-width: 35%; }
+    .editor-help { max-width: 60ch; }
     .row .value,
     .row .end {
         color: var(--color-accent);
