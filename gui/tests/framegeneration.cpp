@@ -1,4 +1,10 @@
+#ifdef FRAME_ENGINE_VULKAN
+#include "vulkanframes.h"
+using Engine = VulkanFrames;
+#else
 #include "metalframes.h"
+using Engine = MetalFrames;
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -127,7 +133,7 @@ VideoFrameRef layeredPan(double phase)
     return frame;
 }
 
-bool checkWholeFrameMethods(MetalFrames &engine)
+bool checkWholeFrameMethods(Engine &engine)
 {
     const auto a = picture(0), b = picture(12), middle = picture(6);
     const auto pan = engine.interpolate(a, b, 2, FrameGenerationMethod::CameraPan);
@@ -187,7 +193,7 @@ bool checkWholeFrameMethods(MetalFrames &engine)
     return true;
 }
 
-bool checkMovingDetail(MetalFrames &engine)
+bool checkMovingDetail(Engine &engine)
 {
     auto first = texturedScene(0), last = texturedScene(1);
     auto frames = engine.interpolate(first, last, 4);
@@ -240,9 +246,9 @@ bool checkMovingDetail(MetalFrames &engine)
 
 int main()
 {
-    if (!MetalFrames::supported())
+    if (!Engine::supported())
         return 77;
-    MetalFrames engine;
+    Engine engine;
     auto left = picture(0), right = picture(12);
     const int rates[] = { 2, 3, 4 };
     for (int multiplier : rates) {

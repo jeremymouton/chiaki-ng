@@ -97,8 +97,10 @@ int main(int argc, char** argv)
             return 1;
         }
     }
-    if (!MetalFrames::supported())
+    if (!FrameEngine::supported())
         return 77;
+    // Compile the GPU kernels once, as the app does before a stream needs them.
+    FrameEngine().interpolate(ownVideoFrame(picture(0)), ownVideoFrame(picture(2)), 2);
     const bool ok = expect("60 fps game at 60", play(60, [](int i) { return 2 * i; }), 57, 60, 0, 0)
         & expect("30 fps game in a 60 Hz stream at 60", play(60, [](int i) { return 4 * (i / 2); }), 29, 30, 25, 29)
         & expect("60 fps game at 120", play(120, [](int i) { return 2 * i; }), 57, 60, 50, 59);

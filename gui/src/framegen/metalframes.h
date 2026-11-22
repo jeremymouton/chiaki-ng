@@ -1,16 +1,7 @@
 #pragma once
 #include "framegenerationmethod.h"
-extern "C" {
-#include <libavutil/frame.h>
-}
-#include <memory>
+#include "videoframe.h"
 #include <vector>
-
-using VideoFrameRef = std::shared_ptr<AVFrame>;
-inline VideoFrameRef ownVideoFrame(AVFrame* frame)
-{
-    return VideoFrameRef(frame, [](AVFrame* f) { av_frame_free(&f); });
-}
 
 class QScreen;
 

@@ -2,6 +2,7 @@
 #include "cadence.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace {
 // One source interval of look-ahead plus a small GPU and timer allowance.
@@ -79,6 +80,31 @@ void FrameScheduler::setRate(int value, FrameGenerationMethod newMethod)
     fps = value;
     method = newMethod;
     reset();
+    if (fps && !warmed)
+        warmUp();
+}
+
+// The first interpolation compiles the GPU kernels, which can take most of a second.
+// Compiling them on small blank frames lets a stream start with frame generation running.
+void FrameScheduler::warmUp()
+{
+    warmed = true;
+    busy = true;
+    worker.start([this] {
+        for (AVPixelFormat format : { AV_PIX_FMT_NV12, AV_PIX_FMT_P010LE }) {
+            auto blank = ownVideoFrame(av_frame_alloc());
+            blank->format = format;
+            blank->width = 128;
+            blank->height = 72;
+            if (av_frame_get_buffer(blank.get(), 64) < 0)
+                continue;
+            for (int i = 0; i < 2; ++i)
+                memset(blank->data[i], 0, size_t(blank->linesize[i]) * (i ? 36 : 72));
+            for (int m = 0; validFrameGenerationMethod(m); ++m)
+                engine.interpolate(blank, blank, 2, FrameGenerationMethod(m));
+        }
+        QMetaObject::invokeMethod(this, [this] { busy = false; }, Qt::QueuedConnection);
+    });
 }
 
 void FrameScheduler::queue(Output output)
@@ -118,10 +144,10 @@ void FrameScheduler::deliver()
 void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
 {
     const qint64 now = clock.nsecsElapsed() / 1000;
-    if (!fps || !MetalFrames::accepts(frame.frame) || !std::isfinite(frame.pts) || frame.recovered || lost) {
+    if (!fps || !FrameEngine::accepts(frame.frame) || !std::isfinite(frame.pts) || frame.recovered || lost) {
         if (previous || !pending.empty())
             reset();
-        if (fps && frame.frame && !MetalFrames::accepts(frame.frame))
+        if (fps && frame.frame && !FrameEngine::accepts(frame.frame))
             setStatus(QStringLiteral("Using source frames for this video format"));
         present(frame, lost, delivery);
         return;

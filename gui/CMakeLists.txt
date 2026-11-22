@@ -89,6 +89,9 @@ elseif(WIN32)
 	list(APPEND SOURCE_FILES
 		include/windowsWakeSleep.h
 		src/windowsWakeSleep.cpp
+		src/framegen/cadence.cpp
+		src/framegen/framescheduler.cpp
+		src/framegen/vulkanframes.cpp
 	)
 endif()
 
@@ -119,6 +122,9 @@ endif()
 add_library(placebo-libav-impl src/libav_impl.c)
 target_link_libraries(placebo-libav-impl PkgConfig::LIBPLACEBO FFMPEG::avcodec FFMPEG::avutil FFMPEG::avformat)
 target_link_libraries(chiaki PkgConfig::LIBPLACEBO placebo-libav-impl)
+if(APPLE OR WIN32)
+	target_compile_definitions(chiaki PRIVATE CHIAKI_FRAME_GENERATION)
+endif()
 
 target_link_libraries(chiaki chiaki-lib)
 if(CHIAKI_ENABLE_CLI)
@@ -199,11 +205,23 @@ if(CHIAKI_ENABLE_TESTS)
             "-framework AppKit" "-framework CoreGraphics" "-framework Metal")
         add_test(NAME frame-generation COMMAND chiaki-frame-generation-test)
         set_tests_properties(frame-generation PROPERTIES SKIP_RETURN_CODE 77)
+        set(FRAME_ENGINE_SOURCES src/framegen/metalframes.mm src/framegen/framegen.qrc)
+        set(FRAME_ENGINE_LIBRARIES "-framework AppKit" "-framework CoreGraphics" "-framework Metal")
+    else()
+        set(FRAME_ENGINE_SOURCES src/framegen/vulkanframes.cpp)
+        set(FRAME_ENGINE_LIBRARIES PkgConfig::LIBPLACEBO)
+    endif()
+    if(APPLE OR WIN32)
+        add_executable(chiaki-frame-generation-vulkan-test tests/framegeneration.cpp src/framegen/vulkanframes.cpp)
+        target_include_directories(chiaki-frame-generation-vulkan-test PRIVATE include src/framegen)
+        target_compile_definitions(chiaki-frame-generation-vulkan-test PRIVATE FRAME_ENGINE_VULKAN)
+        target_link_libraries(chiaki-frame-generation-vulkan-test PRIVATE Qt::Gui FFMPEG::avutil PkgConfig::LIBPLACEBO)
+        add_test(NAME frame-generation-vulkan COMMAND chiaki-frame-generation-vulkan-test)
+        set_tests_properties(frame-generation-vulkan PROPERTIES SKIP_RETURN_CODE 77)
         add_executable(chiaki-frame-cadence-test tests/framecadence.cpp src/framegen/cadence.cpp
-            src/framegen/framescheduler.cpp src/framegen/metalframes.mm src/framegen/framegen.qrc)
+            src/framegen/framescheduler.cpp ${FRAME_ENGINE_SOURCES})
         target_include_directories(chiaki-frame-cadence-test PRIVATE include src/framegen)
-        target_link_libraries(chiaki-frame-cadence-test PRIVATE chiaki-lib Qt::Gui FFMPEG::avutil
-            "-framework AppKit" "-framework CoreGraphics" "-framework Metal")
+        target_link_libraries(chiaki-frame-cadence-test PRIVATE chiaki-lib Qt::Gui FFMPEG::avutil ${FRAME_ENGINE_LIBRARIES})
         add_test(NAME frame-cadence COMMAND chiaki-frame-cadence-test)
         set_tests_properties(frame-cadence PROPERTIES SKIP_RETURN_CODE 77)
     endif()

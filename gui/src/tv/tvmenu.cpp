@@ -180,7 +180,7 @@ bool TvMenu::toggle()
         d->customEdited = false;
         d->savedZoom = d->trialZoom = d->window->zoomFactor();
         d->window->beginPictureTrial();
-#ifdef Q_OS_MACOS
+#ifdef CHIAKI_FRAME_GENERATION
         const auto motion = d->window->frameGenerationState();
         d->savedMotion = d->trialMotion = motion.value("target").toInt();
         d->savedMethod = d->trialMethod = motion.value("method").toInt();
@@ -354,7 +354,7 @@ void TvMenu::sendState()
         { "trialDetail", d->trialDetail }, { "savedMode", d->savedMode }, { "trialMode", d->trialMode },
         { "motionEdited", d->trialMotion != d->savedMotion || d->trialMethod != d->savedMethod }, { "lens", d->window->pictureLensMode() },
         { "split", d->window->pictureSplit() }, { "original", d->original } };
-#ifdef Q_OS_MACOS
+#ifdef CHIAKI_FRAME_GENERATION
     const auto motion = d->window->frameGenerationState();
     if (!motion.isEmpty()) state.insert("motion", motion);
 #endif
@@ -424,7 +424,7 @@ void TvMenu::receive(const QJsonObject& m)
                 Q_ARG(QVariant, m["fields"].toObject().toVariantMap()));
         return;
     }
-#ifdef Q_OS_MACOS
+#ifdef CHIAKI_FRAME_GENERATION
     if (action == "frameGeneration" || action == "frameMethod") {
         if (d->picture) applyPicture(false);
         const int value = m["value"].toInt(-1);

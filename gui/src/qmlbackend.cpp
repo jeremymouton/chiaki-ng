@@ -466,7 +466,12 @@ bool QmlBackend::prepareFrameForPresentation(ChiakiFfmpegFrame &frame, bool use_
     if (!frame.frame->hw_frames_ctx)
         return frame_has_planes(frame.frame);
 
-    const bool direct_render = !disable_zero_copy && frame_can_use_direct_render(frame.frame, use_opengl_renderer);
+    bool direct_render = !disable_zero_copy && frame_can_use_direct_render(frame.frame, use_opengl_renderer);
+#ifdef CHIAKI_FRAME_GENERATION
+    // Frame generation reads decoded pictures from system memory.
+    if (window && window->generatingFrames())
+        direct_render = false;
+#endif
     if (direct_render)
         return frame_has_planes(frame.frame);
 

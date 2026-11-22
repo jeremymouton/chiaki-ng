@@ -167,8 +167,9 @@ public:
     QRectF pictureLensBounds() const { return {0.26, 0.095, 0.48, 0.19}; }
     int pictureDetail() const { return picture_detail.loadRelaxed(); }
     void setPictureDetail(int strength);
-#ifdef Q_OS_MACOS
+#ifdef CHIAKI_FRAME_GENERATION
     QJsonObject frameGenerationState() const;
+    bool generatingFrames() const { return generation_rate.loadAcquire() > 0; }
     void setFrameGenerationTarget(int fps);
     void setFrameGenerationMethod(int value);
 #endif
@@ -373,7 +374,7 @@ private:
     Settings *settings = {};
     void presentOutputFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, qint64 decoder_delivery_us);
     double outputIntervalMs() const;
-#ifdef Q_OS_MACOS
+#ifdef CHIAKI_FRAME_GENERATION
     std::unique_ptr<FrameScheduler> frame_generator;
     int display_hz = 0;
     QMetaObject::Connection refresh_connection;

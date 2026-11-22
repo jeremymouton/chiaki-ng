@@ -1,6 +1,12 @@
 #pragma once
 
+#ifdef __APPLE__
 #include "metalframes.h"
+using FrameEngine = MetalFrames;
+#else
+#include "vulkanframes.h"
+using FrameEngine = VulkanFrames;
+#endif
 #include <chiaki/ffmpegdecoder.h>
 #include <QElapsedTimer>
 #include <QThreadPool>
@@ -32,10 +38,11 @@ private:
         bool original;
     };
     void queue(Output output);
+    void warmUp();
     void deliver();
     void setStatus(const QString& value);
     Present present;
-    MetalFrames engine;
+    FrameEngine engine;
     QThreadPool worker;
     QElapsedTimer clock;
     QTimer timer;
@@ -49,6 +56,7 @@ private:
     quint64 generation = 0;
     quint64 generated_frames = 0;
     bool busy = false;
+    bool warmed = false;
     bool compare = false;
     QString message;
 };
