@@ -112,6 +112,9 @@ int real_main(int argc, char *argv[])
 	mbstowcs (wc, argv[0], cSize);
 	QString import_path = QFileInfo(QString::fromWCharArray(wc)).dir().absolutePath() + "/qml";
 	qputenv("QML_IMPORT_PATH", import_path.toUtf8());
+	// Qt WebEngine crashes at startup when the working directory is System32, which is where
+	// "Run as administrator" and scheduled tasks start programs.
+	QDir::setCurrent(QFileInfo(import_path).path());
 	// Microsoft's OpenCL, OpenGL and Vulkan Compatibility Pack adds the Dozen driver (Vulkan on
 	// D3D12) beside the GPU's own, and loading it can crash the app even when it isn't used. Where
 	// Dozen is the only Vulkan driver, Vulkan then finds no device and chiaki-ng uses OpenGL,

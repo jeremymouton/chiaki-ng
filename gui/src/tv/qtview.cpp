@@ -12,6 +12,7 @@
 #include <QWebEngineProfile>
 #include <QWebEngineSettings>
 #include <QWebEngineView>
+#include <functional>
 
 namespace {
 class MenuChannel final : public QObject {
@@ -57,12 +58,32 @@ protected:
     QWebEnginePage* createWindow(WebWindowType) override { return nullptr; }
 };
 
+class WinIdWatcher final : public QObject {
+public:
+    explicit WinIdWatcher(std::function<void()> changed)
+        : changed(std::move(changed))
+    {
+    }
+    bool eventFilter(QObject*, QEvent* event) override
+    {
+        if (event->type() == QEvent::WinIdChange)
+            changed();
+        return false;
+    }
+
+private:
+    std::function<void()> changed;
+};
+
 class QtTvView final : public TvView {
     QmlMainWindow* window;
     QWebEngineProfile profile;
     QWebEngineView view;
     QPushButton corner;
     MenuPage* page;
+    // On Windows the view's native window is recreated as a top-level window when the page
+    // first renders, which detaches it from the main window.
+    WinIdWatcher reattach { [this] { attach(view); } };
 
     void attach(QWidget& widget)
     {
@@ -99,6 +120,7 @@ public:
                              "QPushButton:hover { background: #e9eaff; color: #151526; }");
         attach(view);
         attach(corner);
+        view.installEventFilter(&reattach);
     }
     void load(const QString& html) override
     {
