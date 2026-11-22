@@ -18,7 +18,7 @@ const presetNotes = [
     "Balances rendering quality and GPU load.",
     "High-quality filtering without a spatial shader.",
     "Sharpens an enlarged image using FSR or FSRCNNX.",
-    "Uses the larger FSRCNNX model when the image is enlarged enough.",
+    "Uses the ArtCNN model, which also reduces compression artifacts, when the image is enlarged enough.",
     "Uses your advanced picture settings.",
 ];
 const presets = catalog.videoPreset.options;

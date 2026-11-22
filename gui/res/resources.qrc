@@ -29,6 +29,7 @@
     <file alias="picture-detail.glsl">shaders/picture-detail.glsl</file>
     <file alias="FSR.glsl">shaders/FSR.glsl</file>
     <file alias="CfL_Prediction_Lite.glsl">shaders/CfL_Prediction_Lite.glsl</file>
+    <file alias="ArtCNN_C4F16_DS.glsl">shaders/ArtCNN_C4F16_DS.glsl</file>
     <file alias="FSRCNNX_x2_8-0-4-1.glsl">shaders/FSRCNNX_x2_8-0-4-1.glsl</file>
     <file alias="FSRCNNX_x2_16-0-4-1.glsl">shaders/FSRCNNX_x2_16-0-4-1.glsl</file>
   </qresource>

@@ -2421,7 +2421,8 @@ static const struct pl_hook *select_spatial_hook(QmlMainWindow::VideoPreset pres
                                                  float upscale_factor,
                                                  const struct pl_hook *fsr_hook,
                                                  const struct pl_hook *hook8,
-                                                 const struct pl_hook *hook16)
+                                                 const struct pl_hook *hook16,
+                                                 const struct pl_hook *artcnn)
 {
     if (upscale_factor <= 1.0f)
         return nullptr;
@@ -2430,7 +2431,9 @@ static const struct pl_hook *select_spatial_hook(QmlMainWindow::VideoPreset pres
     case QmlMainWindow::VideoPreset::HighQualitySpatial:
         return upscale_factor > spatial_upscale_threshold && hook8 ? hook8 : fsr_hook;
     case QmlMainWindow::VideoPreset::HighQualityAdvancedSpatial:
-        return upscale_factor > spatial_upscale_threshold && hook16 ? hook16 : fsr_hook;
+        if (upscale_factor <= spatial_upscale_threshold)
+            return fsr_hook;
+        return artcnn ? artcnn : hook16 ? hook16 : fsr_hook;
     case QmlMainWindow::VideoPreset::Custom:
         switch (upscaler) {
         case PlaceboUpscaler::FSR:
@@ -2663,6 +2666,7 @@ QmlMainWindow::~QmlMainWindow()
     pl_mpv_user_shader_destroy(&chroma_hook);
     pl_mpv_user_shader_destroy(&fsrcnnx_hook_8);
     pl_mpv_user_shader_destroy(&fsrcnnx_hook_16);
+    pl_mpv_user_shader_destroy(&artcnn_hook);
     if (render_backend == RenderBackend::Vulkan) {
         pl_vulkan_destroy(&placebo_vulkan);
         pl_vk_inst_destroy(&placebo_vk_inst);
@@ -5675,6 +5679,9 @@ renderer_backend_ready:
     this->chroma_hook = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/CfL_Prediction_Lite.glsl"));
     this->fsrcnnx_hook_8 = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSRCNNX_x2_8-0-4-1.glsl"));
     this->fsrcnnx_hook_16 = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSRCNNX_x2_16-0-4-1.glsl"));
+    // ArtCNN runs as compute passes, which OpenGL on macOS lacks; FSRCNNX 16 remains the fallback.
+    if (placeboGpu()->glsl.compute)
+        this->artcnn_hook = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/ArtCNN_C4F16_DS.glsl"));
 
 
     picture_detail.storeRelaxed(settings->GetPictureDetail());
@@ -7892,7 +7899,7 @@ void QmlMainWindow::render()
         if (src_width > 0.0f && src_height > 0.0f) {
             const float upscale_factor = qMin(dst_width / src_width, dst_height / src_height);
             fsrcnnx_hook = select_spatial_hook(video_preset, configured_upscaler, upscale_factor,
-                                               fsr_hook, fsrcnnx_hook_8, fsrcnnx_hook_16);
+                                               fsr_hook, fsrcnnx_hook_8, fsrcnnx_hook_16, artcnn_hook);
         }
     }
     const struct pl_hook *active_hooks[3];
@@ -7924,7 +7931,8 @@ void QmlMainWindow::render()
             if (fsrcnnx_hook == fsr_hook)
                 qCDebug(chiakiGui) << "Activating spatial upscaler: FSR (small upscale fallback)";
             else
-                qCDebug(chiakiGui) << "Activating spatial upscaler: FSRCNNX x2 16-0-4-1";
+                qCDebug(chiakiGui) << "Activating spatial upscaler:"
+                                   << (fsrcnnx_hook == artcnn_hook ? "ArtCNN C4F16 DS" : "FSRCNNX x2 16-0-4-1");
             break;
         case VideoPreset::Custom:
             if (fsrcnnx_hook == fsr_hook) {
@@ -8052,6 +8060,7 @@ void QmlMainWindow::render()
                 QString name;
                 if (fsrcnnx_hook && fsrcnnx_hook == fsr_hook) name = QStringLiteral("FSR");
                 else if (fsrcnnx_hook == fsrcnnx_hook_8 && fsrcnnx_hook) name = QStringLiteral("FSRCNNX 8");
+                else if (fsrcnnx_hook && fsrcnnx_hook == artcnn_hook) name = QStringLiteral("ArtCNN");
                 else if (fsrcnnx_hook) name = QStringLiteral("FSRCNNX 16");
                 else if (filter && filter->description) name = QString::fromUtf8(filter->description);
                 else if (filter && filter->name) name = QString::fromUtf8(filter->name);
