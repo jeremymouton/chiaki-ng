@@ -554,6 +554,7 @@ private:
     std::atomic_bool renderparams_changed = false;
     const struct pl_hook *detail_hook = nullptr;
     const struct pl_hook *fsr_hook = nullptr;
+    const struct pl_hook *chroma_hook = nullptr;
     const struct pl_hook *fsrcnnx_hook_8 = nullptr;
     const struct pl_hook *fsrcnnx_hook_16 = nullptr;
 

@@ -2660,6 +2660,7 @@ QmlMainWindow::~QmlMainWindow()
     // buffers/textures via p->gpu), so they must be released before the GPU is.
     pl_mpv_user_shader_destroy(&detail_hook);
     pl_mpv_user_shader_destroy(&fsr_hook);
+    pl_mpv_user_shader_destroy(&chroma_hook);
     pl_mpv_user_shader_destroy(&fsrcnnx_hook_8);
     pl_mpv_user_shader_destroy(&fsrcnnx_hook_16);
     if (render_backend == RenderBackend::Vulkan) {
@@ -5671,6 +5672,7 @@ renderer_backend_ready:
     this->renderparams_changed = true;
     this->detail_hook = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/picture-detail.glsl"));
     this->fsr_hook = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSR.glsl"));
+    this->chroma_hook = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/CfL_Prediction_Lite.glsl"));
     this->fsrcnnx_hook_8 = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSRCNNX_x2_8-0-4-1.glsl"));
     this->fsrcnnx_hook_16 = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSRCNNX_x2_16-0-4-1.glsl"));
 
@@ -7893,8 +7895,12 @@ void QmlMainWindow::render()
                                                fsr_hook, fsrcnnx_hook_8, fsrcnnx_hook_16);
         }
     }
-    const struct pl_hook *active_hooks[2];
+    const struct pl_hook *active_hooks[3];
     int num_hooks = 0;
+    // Predicting 4:2:0 color from the full-resolution luma removes the dark fringes
+    // around colored text, and costs less than the presets' own chroma scaler.
+    if (chroma_hook && video_preset != VideoPreset::Custom)
+        active_hooks[num_hooks++] = chroma_hook;
     if (fsrcnnx_hook)
         active_hooks[num_hooks++] = fsrcnnx_hook;
     const int detail = picture_detail.loadRelaxed();
