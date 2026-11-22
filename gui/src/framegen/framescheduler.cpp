@@ -101,6 +101,7 @@ void FrameScheduler::deliver()
                 best = it;
         const double pts = best->pts;
         AVFrame* image = av_frame_clone(best->image.get());
+        if (image && !best->original) ++generated_frames;
         lastPts = std::prev(end)->pts;
         pending.erase(pending.begin(), end);
         if (image)

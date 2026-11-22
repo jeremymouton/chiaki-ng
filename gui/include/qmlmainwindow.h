@@ -11,6 +11,7 @@
 #include <QLoggingCategory>
 #include <deque>
 #include <atomic>
+#include <optional>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -47,14 +48,16 @@ class QOffscreenSurface;
 class QOpenGLContext;
 class QOpenGLFramebufferObject;
 class QWidget;
-class QLabel;
-class QVBoxLayout;
-class QHBoxLayout;
-class QFrame;
 class StatsOverlayWidget;
 class BufferedPlaybackPacerThread;
 class DeferredPresentPacerThread;
 class DeferredSwapThread;
+
+struct StreamFrameCounts {
+    quint64 decoded = 0;
+    quint64 rendered = 0;
+    quint64 generated = 0;
+};
 
 class QmlMainWindow : public QWindow
 {
@@ -169,6 +172,7 @@ public:
     Q_INVOKABLE void releaseInput();
     Q_INVOKABLE void requestOverlayUpdate();
     Q_INVOKABLE void setOverlayInteractionActive(bool active);
+    StreamFrameCounts streamFrameCounts() const;
     Q_INVOKABLE void setStatsOverlayActive(bool active);
     Q_INVOKABLE void noteLoadingTransitionComplete();
     Q_INVOKABLE void presentStartupWarmupFrame(unsigned width, unsigned height, bool hdr);
@@ -315,6 +319,8 @@ private:
     QMutex direct_frame_mutex;
     AVFrame *direct_pending_frame = nullptr;
     struct pl_frame direct_frame = {};
+    uint64_t direct_frame_signature = 0;
+    std::optional<uint64_t> last_rendered_signature;
     QAtomicInteger<int> direct_frame_reset = 0;
     uint64_t ts_start = 0;
     double queue_pts_origin = -1.0;
@@ -446,7 +452,8 @@ private:
     QAtomicInteger<int> startup_first_real_frame_queued_pending_visibility = 0;
     QAtomicInteger<int> loading_transition_complete = 0;
     QAtomicInteger<int> startup_video_visible_refresh_pending = 0;
-    QAtomicInteger<int> stats_overlay_active = 0;
+    quint64 decoded_frame_count = 0;
+    QAtomicInteger<quint64> rendered_frame_count = 0;
     StatsOverlayWidget *stats_overlay_widget = nullptr;
     bool stats_overlay_visible = false;
     QAtomicInteger<quint64> startup_video_visible_generation = 0;

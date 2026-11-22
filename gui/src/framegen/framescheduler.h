@@ -17,6 +17,7 @@ public:
     void setRate(int fps);
     void retainComparisonSource(bool enabled) { compare = enabled; }
     static const AVFrame *comparisonSource(const AVFrame *image);
+    quint64 generatedFrames() const { return generated_frames; }
     int rate() const { return fps; }
     void reset();
     void submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery);
@@ -45,6 +46,7 @@ private:
     qint64 retryAfterUs = 0;
     int fps = 0;
     quint64 generation = 0;
+    quint64 generated_frames = 0;
     bool busy = false;
     bool compare = false;
     QString message;

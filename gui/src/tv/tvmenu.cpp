@@ -44,7 +44,8 @@ struct TvMenu::Impl {
     bool captureKey = false;
     bool ready = false;
     bool picture = false;
-    int panelHeight = 240;
+    int panelHeight = 200;
+    int maxPanelHeight = 0;
     bool side = false;
     bool original = false;
     bool customEdited = false;
@@ -133,6 +134,7 @@ TvMenu::~TvMenu()
 void TvMenu::webProcessEnded()
 {
     d->ready = false;
+    d->maxPanelHeight = 0;
     if (d->picture)
         closePicture();
     d->visible = false;
@@ -201,13 +203,18 @@ void TvMenu::layout()
 {
     const QSize size = d->window->size();
     QRect panel(QPoint(), size);
-    if (d->picture && d->side) {
-        panel.setLeft(std::max(0, size.width() - 400));
-    } else if (d->picture) {
-        const int inset = size.width() < 700 ? 8 : qRound(size.width() * .06);
-        const int bottom = std::min(28, size.height() / 40);
-        const int height = std::min({ size.height() - bottom, std::max(135, qRound(size.height() * .54)), d->panelHeight });
-        panel = QRect(inset, size.height() - bottom - height, std::max(1, size.width() - 2 * inset), height);
+    const auto form = currentForm(d->root);
+    if (d->picture && (form.isEmpty() || form.value("id") == "audioSession")) {
+        const int margin = std::min({16, size.width() / 32, size.height() / 32});
+        const int width = std::min(d->side ? 386 : 820, size.width() - margin * 2);
+        const int cap = std::min(size.height() - margin * 2, d->side ? 460 : std::max(265, size.height() * 2 / 5));
+        if (d->maxPanelHeight != cap) {
+            d->maxPanelHeight = cap;
+            d->view->evaluate(QStringLiteral("document.documentElement.style.setProperty('--dock-height','%1px')").arg(cap));
+        }
+        const int height = std::min(cap, d->panelHeight);
+        const int x = d->side ? size.width() - width - margin : (size.width() - width) / 2;
+        panel = QRect(x, size.height() - margin - height, width, height);
     }
     d->view->layout(panel, QRect(size.width() - 116, 12, 104, 32));
 }

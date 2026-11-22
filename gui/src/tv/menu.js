@@ -53,7 +53,7 @@ let editorSource = "",
 let settingsOpener = "settings-nav";
 let expandedPicture = false;
 let motionOpen = false;
-let liveTools = false;
+let liveHistory = [];
 let sampleSplit = -1;
 let sampleTrial = 0,
     sampleOriginal = false;
@@ -242,13 +242,19 @@ function options(key) {
         (o) => !(key.startsWith("codec") && state.values.rendererBackend === 1 && o.value === 2),
     );
 }
+function numericValue(key) {
+    const step = catalog[key].step;
+    const digits = (String(step).split(".")[1] || "").length;
+    return String(Number(state.values[key].toFixed(digits)));
+}
 function valueLabel(key) {
+    if (typeof state.values[key] === "number" && catalog[key].step) return numericValue(key);
     return options(key).find((o) => o.value === state.values[key])?.label ?? String(state.values[key]);
 }
 function openEditor(key) {
     editorSource = "set-" + key;
     editing = key;
-    pendingFocus = "option-" + state.values[key];
+    pendingFocus = catalog[key].step ? "number" : "option-" + state.values[key];
     render();
 }
 function setValue(key, value) {
@@ -612,12 +618,12 @@ function section() {
     layout.append(body);
     main.append(layout);
 }
-function editor() {
+function editor(container = main) {
     const key = editing,
         rule = catalog[key],
         body = el("section", "editor"),
         list = el("div", "list");
-    body.append(title(rule.label, goBack));
+    if (container === main) body.append(title(rule.label, goBack));
     if (key === "videoPreset")
         body.append(
             el("p", "desc", "During a stream, open Picture to compare these presets on the playing image."),
@@ -639,13 +645,13 @@ function editor() {
         field.min = rule.min;
         field.max = rule.max;
         field.step = rule.step;
-        field.value = state.values[key];
+        field.value = numericValue(key);
         field.dataset.key = "number";
         field.setAttribute("aria-label", rule.label);
         const controls = el("div", "selects");
         const move = (dir) => {
             dir > 0 ? field.stepUp() : field.stepDown();
-            field.reportValidity();
+            if (field.reportValidity() && state.screen === "picture") setValue(key, Number(field.value));
         };
         controls.append(
             button("−", "decrease", "soft", () => move(-1)),
@@ -664,10 +670,10 @@ function editor() {
                 save();
             }
         };
-        list.append(controls, button("Save", "save", "primary", save));
+        list.append(controls, button(state.screen === "picture" ? "Apply" : "Save", "save", "primary", save));
     }
     body.append(list);
-    main.append(body);
+    container.append(body);
 }
 function routes() {
     main.append(title("Console connections", goBack));
@@ -730,177 +736,124 @@ function motionChoices() {
         el("p", "desc", "Smooths 30 fps games. Adds about 40 ms of video delay. Changes apply immediately."));
     return panel;
 }
-function switchTab(tab) {
+function openLive(tab, opener, focus) {
+    liveHistory.push({ tab: liveTab, opener });
     liveTab = tab;
-    editing = "";
-    pendingFocus = "tab-" + tab;
+    pendingFocus = focus || "live-back";
     render();
 }
+function liveLink(label, tab, value, focus) {
+    const key = "tab-" + tab;
+    const link = button("", key, "live-link", () => openLive(tab, key, focus));
+    link.append(el("span", "live-label", label));
+    if (value) link.append(el("strong", "", value));
+    link.append(icon("next"));
+    return link;
+}
 function live() {
+    const dirty = state.customEdited || state.savedZoom !== state.trialZoom ||
+        state.savedDetail !== state.trialDetail || state.saved !== state.trial || state.savedMode !== state.trialMode;
+    const top = el("header", "dock-head");
+    const titles = { detail: "Live picture", preset: "Picture preset", motion: "Frame generation",
+        settings: "More settings", advanced: "Advanced picture", category: advancedGroup, mode: "Framing", stream: "Stream controls" };
+    if (liveHistory.length || editing) {
+        const back = button("", "live-back", "quiet dock-back", goBack);
+        back.setAttribute("aria-label", "Back");
+        back.append(icon("back"));
+        top.append(back);
+    }
+    top.append(el("h1", "", editing ? catalog[editing].label : titles[liveTab]));
+    const stats = button("FPS", "stats", "hud-switch", () =>
+        send("playSetting", { key: "showStreamStats", value: !state.values.showStreamStats }));
+    stats.setAttribute("aria-label", "FPS and stream statistics");
+    stats.setAttribute("aria-pressed", String(state.values.showStreamStats));
+    stats.prepend(el("i", "hud-light"));
+    top.append(stats, button(dirty ? "Discard & resume" : "Resume", "resume", "quiet", () => send("resume")));
+    main.append(top);
+
+    const body = el("section", "dock-body");
     if (editing) {
-        editor();
-        return;
-    }
-    const head = el("div", "livehead"),
-        labels = el("div");
-    const dirty =
-        state.customEdited ||
-        state.savedZoom !== state.trialZoom ||
-        state.savedDetail !== state.trialDetail ||
-        state.saved !== state.trial ||
-        state.savedMode !== state.trialMode;
-    const status = el(
-        "p",
-        "desc",
-        state.split >= 0 ? "Filter comparison" : state.original && dirty ? "Showing saved picture" : dirty ? "Showing preview" : "Current picture",
-    );
-    if (state.source?.width)
-        status.textContent +=
-            "  ·  " +
-            state.source.width +
-            " × " +
-            state.source.height +
-            " → " +
-            state.output.width +
-            " × " +
-            state.output.height;
-    const titles = {
-        detail: "Fine detail",
-        motion: "Frame generation",
-        preset: "Render preset",
-        mode: "Framing",
-        more: "Stream controls",
-        advanced: "Live picture",
-    };
-    status.textContent = "Live picture · " + status.textContent;
-    labels.append(status, el("h1", "", titles[liveTab]));
-    head.append(labels);
-    if (liveTab === "detail")
-        head.append(detailStepper(state.trialDetail, (value) => send("detail", { value })));
-    main.append(head);
-    const tabs = el("div", "liveTabs");
-    for (const [id, label] of [
-        ["preset", "Preset"],
-        ["detail", "Fine detail"],
-        ...(state.motion ? [["motion", "Motion"]] : []),
-        ["mode", "Framing"],
-        ["more", "More"],
-    ]) {
-        const b = button(label, "tab-" + id, "quiet", () => switchTab(id));
-        b.setAttribute("aria-pressed", String(liveTab === id || (id === "more" && liveTab === "advanced")));
-        tabs.append(b);
-    }
-    if (liveTools) main.append(tabs);
-    if (liveTab === "motion") {
-        main.append(motionChoices());
+        editor(body);
+    } else if (liveTab === "detail") {
+        const tools = el("div", "quick-picture");
+        const detail = el("div", "quick-detail");
+        detail.append(el("span", "live-label", "Fine detail"),
+            detailStepper(state.trialDetail, (value) => send("detail", { value })));
+        tools.append(detail, liveLink("Picture preset", "preset", presets[state.trial], "trial-" + state.trial));
+        if (state.motion)
+            tools.append(liveLink("Frame generation", "motion",
+                state.motion.target ? state.motion.target + " fps" : "Off", "motion-" + state.motion.target));
+        body.append(tools);
+    } else if (liveTab === "settings") {
+        const links = el("div", "dock-links");
+        links.append(liveLink("Framing", "mode", modes[state.trialMode], "trial-" + state.trialMode),
+            liveLink("Advanced picture", "advanced"), liveLink("Stream controls", "stream"));
+        body.append(links);
     } else if (liveTab === "advanced") {
-        const intro = el("div", "sectionhead");
-        intro.append(
-            el("h2", "", "Advanced picture"),
-            el(
-                "p",
-                "desc",
-                "Changes preview on the stream. Keep saves them, and Undo restores the original.",
-            ),
-        );
-        main.append(intro, advancedPicker());
-        const rows = el("div", "list");
-        for (const [key, rule] of Object.entries(catalog)) {
-            if (rule.group === "Advanced picture" && key in state.values && advancedAvailable(key, rule))
-                rows.append(row(key));
+        const groups = el("div", "dock-groups");
+        for (const group of advancedGroups) {
+            const key = "category-" + group;
+            groups.append(button(group, key, "soft", () => {
+                advancedGroup = group;
+                openLive("category", key);
+            }));
         }
-        main.append(rows);
-    } else if (liveTab === "more") {
-        const controls = el("div", "presets"),
-            volume = state.values.audioVolume;
+        body.append(groups);
+    } else if (liveTab === "category") {
+        const rows = el("div", "list");
+        const available = Object.entries(catalog).filter(([key, rule]) =>
+            rule.group === "Advanced picture" && key in state.values && advancedAvailable(key, rule));
+        if (advancedGroup === "Scaling") available.sort(([a], [b]) =>
+            Number(b === "placeboUpscaler") - Number(a === "placeboUpscaler"));
+        for (const [key] of available) rows.append(row(key));
+        body.append(rows);
+    } else if (liveTab === "motion") {
+        body.append(motionChoices());
+    } else if (liveTab === "stream") {
+        const controls = el("div", "presets"), volume = state.values.audioVolume;
         const down = button("Volume −", "vol-down", "soft", () =>
-            send("playSetting", { key: "audioVolume", value: Math.max(0, volume - 8) }),
-        );
+            send("playSetting", { key: "audioVolume", value: Math.max(0, volume - 8) }));
         const up = button("Volume +", "vol-up", "soft", () =>
-            send("playSetting", { key: "audioVolume", value: Math.min(128, volume + 8) }),
-        );
+            send("playSetting", { key: "audioVolume", value: Math.min(128, volume + 8) }));
         down.disabled = volume <= 0;
         up.disabled = volume >= 128;
         const mic = button(state.muted ? "Unmute mic" : "Mute mic", "mic", "soft", () => send("mic"));
         mic.disabled = !state.connected;
-        const stats = button("Statistics", "stats", "chip", () =>
-            send("playSetting", { key: "showStreamStats", value: !state.values.showStreamStats }),
-        );
-        stats.setAttribute("aria-pressed", String(state.values.showStreamStats));
-        controls.append(
-            down,
-            el("span", "desc", Math.round((volume * 100) / 128) + "%"),
-            up,
-            mic,
-            stats,
-            button("Advanced picture", "advanced", "soft", () => {
-                liveTab = "advanced";
-                pendingFocus = "category-" + advancedGroup;
-                render();
-            }),
-            button(state.side ? "Use bottom strip" : "Use side panel", "layout", "soft", () =>
-                send("layout"),
-            ),
-            button("Disconnect", "disconnect", "soft", () => send("disconnect")),
-        );
-        main.append(controls);
-    } else if (liveTab !== "detail") {
-        const picks = el("div", "presets"),
-            isPreset = liveTab === "preset";
-        const choices = isPreset ? presets : modes;
-        const current = isPreset ? state.trial : state.trialMode;
-        choices.forEach((label, i) => {
-            const b = button(label, "trial-" + i, "chip", () =>
-                send(isPreset ? "trial" : "mode", { value: i }),
-            );
-            b.setAttribute("aria-pressed", String(current === i));
-            picks.append(b);
-        });
-        if (liveTab === "mode" && state.trialMode === 2) {
-            picks.append(
-                button("Zoom −", "zoom-down", "soft", () =>
-                    send("zoom", { value: Math.max(-1, state.trialZoom - 0.05) }),
-                ),
-                el("span", "desc", state.trialZoom.toFixed(2)),
-                button("Zoom +", "zoom-up", "soft", () =>
-                    send("zoom", { value: Math.min(4, state.trialZoom + 0.05) }),
-                ),
-            );
-        }
-        main.append(
-            picks,
-            el(
-                "p",
-                "desc liveNote",
-                isPreset ? presetNotes[state.trial] : "Framing applies to this session.",
-            ),
-        );
-    }
-    const actions = pictureActions(
-        dirty,
-        state.original,
-        () => send("compare"),
-        () => send("undo"),
-        () => send("keep"),
-    );
-    const tools = button(liveTools ? "Hide controls" : "More controls", "tools", "quiet", () => {
-        liveTools = !liveTools;
-        if (!liveTools) liveTab = "detail";
-        pendingFocus = "tools";
-        render();
-    });
-    tools.setAttribute("aria-expanded", String(liveTools));
-    if (liveTab === "motion" && !dirty) {
-        actions.replaceChildren(tools, button("Resume", "resume", "primary", () => send("resume")));
+        controls.append(down, el("span", "desc", Math.round(volume * 100 / 128) + "%"), up, mic,
+            button(state.side ? "Use bottom strip" : "Use side panel", "layout", "soft", () => send("layout")),
+            button("Disconnect", "disconnect", "soft", () => send("disconnect")));
+        body.append(controls);
     } else {
-        actions.insertBefore(tools, actions.lastChild);
-        actions.insertBefore(
-            button("Resume", "resume", "quiet", () => send("resume")),
-            actions.lastChild,
-        );
+        const isPreset = liveTab === "preset";
+        const picks = el("div", "presets"), current = isPreset ? state.trial : state.trialMode;
+        (isPreset ? presets : modes).forEach((label, i) => {
+            const pick = button(label, "trial-" + i, "chip", () =>
+                send(isPreset ? "trial" : "mode", { value: i }));
+            pick.setAttribute("aria-pressed", String(current === i));
+            picks.append(pick);
+        });
+        if (!isPreset && current === 2) {
+            picks.append(button("Zoom −", "zoom-down", "soft", () => send("zoom", { value: Math.max(-1, state.trialZoom - 0.05) })),
+                el("span", "desc", state.trialZoom.toFixed(2)),
+                button("Zoom +", "zoom-up", "soft", () => send("zoom", { value: Math.min(4, state.trialZoom + 0.05) })));
+        }
+        body.append(picks, el("p", "desc", isPreset ? presetNotes[current] : "Framing applies to this session."));
+        if (isPreset && state.source?.width && state.output?.width) {
+            body.append(el("p", "desc", `Stream ${state.source.width} × ${state.source.height} → Output ${state.output.width} × ${state.output.height}`));
+        }
     }
-    comparisonControls(main, actions, false);
-    main.append(actions);
+    main.append(body);
+    const foot = el("footer", "dock-foot");
+    comparisonControls(main, foot, false);
+    if (liveTab === "detail")
+        foot.append(button("More settings", "tools", "quiet", () => openLive("settings", "tools", "tab-advanced")));
+    if (dirty) {
+        const saved = button(state.original ? "Show preview" : "Show saved", "compare", "quiet", () => send("compare"));
+        saved.setAttribute("aria-pressed", String(state.original));
+        foot.append(saved, button("Undo", "undo", "quiet", () => send("undo")),
+            button("Keep", "keep", "primary", () => send("keep")));
+    }
+    main.append(foot);
 }
 
 let draft = {},
@@ -986,7 +939,8 @@ function render() {
     if (!state) return;
     const active = document.activeElement,
         previous = active?.dataset.key,
-        beforeScroll = window.scrollY;
+        beforeScroll = window.scrollY,
+        liveScroll = main.querySelector(".dock-body")?.scrollTop || 0;
     const selection =
         active?.tagName === "INPUT" && ["text", "password"].includes(active.type)
             ? [active.selectionStart, active.selectionEnd]
@@ -995,7 +949,7 @@ function render() {
     if (screenChange) {
         if (state.screen === "picture") {
             liveTab = "detail";
-            liveTools = false;
+            liveHistory = [];
             editing = "";
         }
         if (lastScreen === "form") {
@@ -1036,7 +990,7 @@ function render() {
                   ? state.trialDetail < 100
                       ? "detail-more"
                       : "detail-less"
-                  : "tools"
+                  : "live-back"
               : sampling
                 ? sampleTrial < 100
                     ? "detail-more"
@@ -1048,6 +1002,8 @@ function render() {
                   : page === "home"
                     ? "connect"
                     : "back";
+    if (!pendingFocus && !screenChange && liveScroll && main.querySelector(".dock-body"))
+        main.querySelector(".dock-body").scrollTop = liveScroll;
     const target = pendingFocus || (screenChange ? "" : previous) || nativeReturnFocus || fallback;
     if (!focusKey(target)) {
         const opposite = { "detail-more": "detail-less", "detail-less": "detail-more" }[target];
@@ -1087,8 +1043,12 @@ function goBack() {
             editing = "";
             pendingFocus = editorSource;
             render();
-        } else if (liveTab === "advanced") switchTab("more");
-        else send("resume");
+        } else if (liveHistory.length) {
+            const previous = liveHistory.pop();
+            liveTab = previous.tab;
+            pendingFocus = previous.opener;
+            render();
+        } else send("resume");
         return;
     }
     if (editing) {
@@ -1200,7 +1160,7 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("pointerdown", () => document.body.classList.remove("directional"));
 let lastHeight = 0;
 new ResizeObserver(() => {
-    if (state?.screen !== "picture" || state.side) {
+    if (state?.screen !== "picture") {
         lastHeight = 0;
         return;
     }
