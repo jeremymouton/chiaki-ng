@@ -815,9 +815,11 @@ function live() {
     stats.setAttribute("aria-pressed", String(state.values.showStreamStats));
     stats.prepend(el("i", "hud-light"));
     top.append(stats);
-    if (dirty || state.split >= 0 || liveTab !== "detail")
-        top.append(button("Hide controls", "hide", "soft", hideControls));
-    top.append(button(dirty ? "Discard" : "Resume", "resume", "quiet", () => send("resume")));
+    const comparing = state.split >= 0;
+    if (dirty || comparing || liveTab !== "detail")
+        top.append(button(comparing ? "Play with comparison" : "Hide controls", "hide", "soft", hideControls));
+    if (dirty || !comparing)
+        top.append(button(dirty ? "Discard" : "Resume", "resume", "quiet", () => send("resume")));
     main.append(top);
 
     const body = el("section", "dock-body");

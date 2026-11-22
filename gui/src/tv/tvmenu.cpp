@@ -47,7 +47,6 @@ struct TvMenu::Impl {
     bool ready = false;
     bool picture = false;
     bool suspended = false;
-    int suspendedSplit = -1;
     int savedMotion = 0;
     int trialMotion = 0;
     bool suspendedOriginal = false;
@@ -167,7 +166,6 @@ bool TvMenu::toggle()
         emit d->window->picturePanelShown();
         d->window->grabInput();
         if (d->suspendedOriginal) applyPicture(true);
-        d->window->setPictureSplit(d->suspendedSplit);
         refresh();
         d->view->evaluate("window.tvRestorePanel()");
     } else if (d->picture) {
@@ -208,8 +206,6 @@ void TvMenu::hidePicture(const QString &input)
     d->view->evaluate("window.tvRememberPanel()");
     d->suspendedOriginal = d->original;
     d->suspended = true;
-    d->suspendedSplit = d->window->pictureSplit();
-    d->window->setPictureSplit(-1);
     applyPicture(false);
     d->window->releaseInput();
     refresh();

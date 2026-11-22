@@ -2896,8 +2896,8 @@ static bool preparePictureTarget(pl_gpu gpu, pl_tex &image, pl_frame &target, co
     pl_tex_params texture{};
     texture.w = size.width();
     texture.h = size.height();
-    texture.renderable = texture.sampleable = true;
-    const auto caps = static_cast<pl_fmt_caps>(PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_SAMPLEABLE);
+    texture.renderable = texture.sampleable = texture.blit_dst = true;
+    const auto caps = static_cast<pl_fmt_caps>(PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_SAMPLEABLE | PL_FMT_CAP_BLITTABLE);
     texture.format = pl_find_fmt(gpu, PL_FMT_FLOAT, 4, 16, 0, caps);
     if (!texture.format) texture.format = pl_find_fmt(gpu, PL_FMT_UNORM, 4, 8, 0, caps);
     if (!texture.format || !pl_tex_recreate(gpu, &image, &texture)) return false;
