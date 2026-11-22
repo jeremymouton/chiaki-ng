@@ -117,6 +117,7 @@ public:
     QmlMainWindow *qmlWindow() const;
     QmlSettings *qmlSettings() const;
     StreamSession *qmlSession() const;
+    QString decoderDescription() const;
     QList<QmlController*> qmlControllers() const;
 
     bool discoveryEnabled() const;
@@ -312,6 +313,7 @@ private:
     QFutureWatcher<void> psn_hosts_watcher;
     QFuture<void> psn_hosts_future;
     bool disable_zero_copy = false;
+    QAtomicInt decoded_device_type{-1};
     QMutex hw_transfer_state_mutex;
     QSet<int> logged_hw_transfer_formats;
     QSet<int> logged_hw_transfer_failures;

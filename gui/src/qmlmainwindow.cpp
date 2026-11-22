@@ -141,11 +141,12 @@ public:
         renderRate = new QLabel(panel);
         renderRate->setObjectName(QStringLiteral("renderRate"));
         videoRates = new QLabel(panel);
+        decoder = new QLabel(panel);
         picture = new QLabel(panel);
         network = new QLabel(panel);
         queue = new QLabel(panel);
         drops = new QLabel(panel);
-        for (auto *label : {renderRate, videoRates, picture, network, queue, drops})
+        for (auto *label : {renderRate, videoRates, decoder, picture, network, queue, drops})
             lines->addWidget(label);
         layout->addWidget(panel);
 
@@ -189,6 +190,7 @@ private:
         owner->requestPictureStats();
         renderRate->setText(tr("— video FPS"));
         videoRates->setText(tr("Measuring stream…"));
+        decoder->setText(backend->decoderDescription());
         updateNetwork();
         winId();
         windowHandle()->setTransientParent(owner);
@@ -222,15 +224,26 @@ private:
         const auto rate = [ms](quint64 count) { return qRound(count * 1000.0 / ms); };
         renderRate->setText(tr("%1 video FPS").arg(rate(current.rendered - baseline.rendered)));
         QString input = tr("Stream %1 fps").arg(rate(current.decoded - baseline.decoded));
+        int displayHz = owner->screen() ? qRound(owner->screen()->refreshRate()) : 0;
 #ifdef Q_OS_MACOS
         input += tr("  ·  Generated %1 fps").arg(rate(current.generated - baseline.generated));
         const auto motion = owner->frameGenerationState();
-        if (motion.value("target").toInt()) {
+        if (motion.value("display").toInt() > 0) displayHz = motion.value("display").toInt();
+        const int target = motion.value("target").toInt();
+        if (target) {
             const auto methods = motion.value("methods").toArray();
-            input += QStringLiteral(" · ") + methods.at(motion.value("method").toInt()).toString();
+            input += tr("\nFrame gen %1 fps · %2").arg(target).arg(methods.at(motion.value("method").toInt()).toString());
+            const int limit = motion.value("rate").toInt();
+            if (!motion.value("status").toString().isEmpty()) input += "\n" + motion.value("status").toString();
+            else if (!limit) input += tr(" · Source frames");
+            else if (limit < target) input += tr(" · Capped at %1").arg(limit);
+        } else if (!motion.isEmpty()) {
+            input += tr("\nFrame gen off");
         }
 #endif
+        if (displayHz > 0) input += tr(" · %1 Hz display").arg(displayHz);
         videoRates->setText(input);
+        decoder->setText(backend->decoderDescription());
         baseline = current;
         updateNetwork();
         syncGeometry();
@@ -242,7 +255,7 @@ private:
     QElapsedTimer elapsed;
     StreamFrameCounts baseline;
     bool enabled = false;
-    QLabel *renderRate, *videoRates, *picture, *network, *queue, *drops;
+    QLabel *renderRate, *videoRates, *decoder, *picture, *network, *queue, *drops;
 };
 
 class DeferredPresentPacerThread final : public QThread
@@ -8026,8 +8039,20 @@ void QmlMainWindow::render()
                 else
                     scaling = (up ? tr("Upscale %1 · %2") : tr("Downscale %1 · %2")).arg(factors, name);
             }
-            emit pictureStatsSampled(tr("%1×%2 → %3×%4\n%5").arg(source.width()).arg(source.height())
-                                         .arg(picture.width()).arg(picture.height()).arg(scaling));
+            const QStringList presets = {tr("Fast"), tr("Balanced"), tr("High quality"), tr("Spatial"), tr("Advanced spatial"), tr("Custom")};
+            const QStringList framing = {tr("Fit"), tr("Stretch"), tr("Zoom")};
+            QString stats = tr("%1×%2 → %3×%4").arg(source.width()).arg(source.height()).arg(picture.width()).arg(picture.height());
+            if (hint_frame->color.transfer != PL_COLOR_TRC_UNKNOWN)
+                stats += pl_color_transfer_is_hdr(hint_frame->color.transfer) ? tr(" · HDR") : tr(" · SDR");
+            stats += "\n" + scaling + "\n" + tr("%1 · Detail %2% · %3").arg(presets.value(int(videoPreset()))).arg(detail).arg(framing.value(int(videoMode())));
+            stats += "\n" + tr("%1 · %2 · %3").arg(render_backend == RenderBackend::Vulkan ? "Vulkan" : "OpenGL",
+                present_vsync_enabled ? tr("VSync on") : tr("VSync off"),
+                bypass_frame_queue ? tr("Direct") : tr("Queued"));
+            if (split >= 0) {
+                stats += "\n" + tr("Compare · %1% original").arg(split);
+                if (lens.mode) stats += lens.mode == 2 ? tr(" · 3× frozen") : tr(" · 3× live");
+            }
+            emit pictureStatsSampled(stats);
         }
     }
     // Repainting the menu or the comparison divider can render the same image again.

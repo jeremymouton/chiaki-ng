@@ -458,6 +458,11 @@ bool QmlBackend::prepareFrameForPresentation(ChiakiFfmpegFrame &frame, bool use_
     if (frame.frame->format == AV_PIX_FMT_NONE)
         return false;
 
+    // Read the decode device before a presentation transfer replaces the frame.
+    const auto *frames = frame.frame->hw_frames_ctx
+        ? reinterpret_cast<const AVHWFramesContext *>(frame.frame->hw_frames_ctx->data) : nullptr;
+    decoded_device_type.storeRelaxed(frames ? frames->device_ctx->type : AV_HWDEVICE_TYPE_NONE);
+
     if (!frame.frame->hw_frames_ctx)
         return frame_has_planes(frame.frame);
 
@@ -559,6 +564,26 @@ QmlSettings *QmlBackend::qmlSettings() const
 StreamSession *QmlBackend::qmlSession() const
 {
     return session;
+}
+
+QString QmlBackend::decoderDescription() const
+{
+    if (!session) return {};
+#if CHIAKI_LIB_ENABLE_PI_DECODER
+    if (session->GetPiDecoder()) return tr("Decoder Raspberry Pi · H.264");
+#endif
+    const auto *decoder = session->GetFfmpegDecoder();
+    const int type = decoded_device_type.loadRelaxed();
+    if (!decoder || type < 0) return tr("Decoder · Waiting for video");
+    QString device = tr("Software");
+    if (type != AV_HWDEVICE_TYPE_NONE) {
+        device = QString::fromLatin1(av_hwdevice_get_type_name(static_cast<AVHWDeviceType>(type)));
+        if (device == QStringLiteral("videotoolbox")) device = QStringLiteral("VideoToolbox");
+        else if (device == QStringLiteral("vulkan")) device = QStringLiteral("Vulkan");
+        else device = device.toUpper();
+    }
+    return tr("Decoder %1 · %2").arg(device, decoder->av_codec->id == AV_CODEC_ID_HEVC
+        ? QStringLiteral("H.265") : QStringLiteral("H.264"));
 }
 
 void QmlBackend::updateAudioVolume()
@@ -972,6 +997,7 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
     }
 
     session_info = connect_info;
+    decoded_device_type.storeRelaxed(-1);
     window->setStreamMaxFPS(connect_info.video_profile.max_fps);
     disable_zero_copy = !settings->GetUseZeroCopy();
     {
