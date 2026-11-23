@@ -6,6 +6,7 @@ import android.app.ActivityOptions
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
@@ -33,6 +34,8 @@ class MainActivity : AppCompatActivity()
 
 	private lateinit var binding: ActivityMainBinding
 	private var discoveryMenuItem: MenuItem? = null
+	private val isTelevision
+		get() = (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
 
 	override fun onCreate(savedInstanceState: Bundle?)
 	{
@@ -56,9 +59,14 @@ class MainActivity : AppCompatActivity()
 		binding.registerButton.setOnClickListener { showRegistration() }
 		binding.registerLabelButton.setOnClickListener { showRegistration() }
 
-		if((resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION)
+		if(isTelevision)
 		{
 			binding.hostsRecyclerView.isFocusable = false
+			binding.floatingActionButton.setOnKeyListener { _, key, event ->
+				key == KeyEvent.KEYCODE_DPAD_UP && event.action == KeyEvent.ACTION_DOWN &&
+					!binding.floatingActionButton.isExpanded &&
+					binding.toolbar.showOverflowMenu()
+			}
 			binding.floatingActionButton.requestFocus()
 		}
 
@@ -101,6 +109,8 @@ class MainActivity : AppCompatActivity()
 	{
 		binding.floatingActionButton.isExpanded = expand
 		binding.floatingActionButton.isActivated = binding.floatingActionButton.isExpanded
+		if(isTelevision && !expand && binding.floatingActionButtonDial.hasFocus())
+			binding.floatingActionButton.requestFocus()
 	}
 
 	override fun onStart()
