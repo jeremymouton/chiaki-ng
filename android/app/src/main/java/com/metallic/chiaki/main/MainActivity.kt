@@ -4,6 +4,7 @@ package com.metallic.chiaki.main
 
 import android.app.ActivityOptions
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import android.view.Menu
 import android.view.MenuItem
@@ -54,6 +55,12 @@ class MainActivity : AppCompatActivity()
 
 		binding.registerButton.setOnClickListener { showRegistration() }
 		binding.registerLabelButton.setOnClickListener { showRegistration() }
+
+		if((resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION)
+		{
+			binding.hostsRecyclerView.isFocusable = false
+			binding.floatingActionButton.requestFocus()
+		}
 
 		setupBackNavigation()
 
