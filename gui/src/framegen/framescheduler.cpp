@@ -65,6 +65,7 @@ void FrameScheduler::reset()
     ++generation;
     timer.stop();
     pending.clear();
+    waiting.reset();
     previous.reset();
     interpolatorName = nullptr;
     retryAfterUs = 0;
@@ -117,7 +118,7 @@ void FrameScheduler::warmUp()
             for (int m = 0; validFrameGenerationMethod(m); ++m)
                 engine.interpolate(blank, blank, m == int(FrameGenerationMethod::Motion) ? steps : 2, FrameGenerationMethod(m));
         }
-        QMetaObject::invokeMethod(this, [this] { busy = false; }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, [this] { busy = false; startWaiting(); }, Qt::QueuedConnection);
     });
 }
 
@@ -142,12 +143,15 @@ void FrameScheduler::deliver()
             if (it->original)
                 best = it;
         const double pts = best->pts;
+        int lost = 0;
+        for (auto it = pending.begin(); it != end; ++it)
+            lost += it->lost;
         AVFrame* image = av_frame_clone(best->image.get());
         if (image && !best->original) ++generated_frames;
         lastPts = std::prev(end)->pts;
         pending.erase(pending.begin(), end);
         if (image)
-            present({ image, pts + presentationDelayUs() / 1.e6, 1.0 / fps, false }, 0, 0);
+            present({ image, pts + presentationDelayUs() / 1.e6, 1.0 / fps, false }, lost, 0);
     }
     if (!pending.empty()) {
         const qint64 waitUs = pending.front().due - clock.nsecsElapsed() / 1000;
@@ -158,7 +162,7 @@ void FrameScheduler::deliver()
 void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
 {
     const qint64 now = clock.nsecsElapsed() / 1000;
-    if (!fps || !FrameEngine::accepts(frame.frame) || !std::isfinite(frame.pts) || frame.recovered || lost) {
+    if (!fps || !FrameEngine::accepts(frame.frame) || !std::isfinite(frame.pts)) {
         if (previous || !pending.empty())
             reset();
         if (fps && frame.frame && !FrameEngine::accepts(frame.frame))
@@ -174,88 +178,120 @@ void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
     auto current = ownVideoFrame(frame.frame);
     const double delta = frame.pts - previousPts;
     const qint64 offset = std::llround((frame.pts - originPts) * 1.e6);
-    const qint64 arrivalError = now - originUs - offset;
+    qint64 arrivalError = now - originUs - offset;
     if (previous
-        && (delta <= 0 || delta > .050 || std::abs(arrivalError) > 45000
-            || previous->format != current->format || previous->width != current->width
-            || previous->height != current->height))
+        && (delta <= 0 || delta > .25 || arrivalError > 250000 || previous->format != current->format
+            || previous->width != current->width || previous->height != current->height))
         reset();
     if (!previous) {
         originPts = previousPts = frame.pts;
         originUs = now;
         previous = current;
-        queue({ current, frame.pts, now + presentationDelayUs(), true });
+        queue({ current, frame.pts, now + presentationDelayUs(), true, lost });
         deliver();
         return;
     }
-#ifdef CHIAKI_RIFE
-    // Track slow drift between the console clock and arrival times without following packet jitter.
-    originUs += std::clamp(arrivalError / 8, qint64(-500), qint64(500));
-#endif
+    // Follow the late edge of arrival jitter, so generated frames rarely miss their slot, and
+    // move the clock once for a frame later than the look-ahead instead of restarting.
+    if (arrivalError > presentationDelayUs())
+        originUs += arrivalError;
+    else if (arrivalError > 0)
+        originUs += std::min(arrivalError / 4, qint64(2000));
+    else
+        originUs += std::max(arrivalError / 16, qint64(-500));
 
-    if (delta < .025 && repeatsFrame(previous.get(), current.get()))
+    // A 30 fps game that skips a frame sends one picture four times in its 60 Hz stream. Dropping
+    // all its repeats lets the next pair bridge the gap; longer runs show the picture again.
+    const bool damaged = frame.recovered || lost;
+    if (!damaged && delta < .075 && repeatsFrame(previous.get(), current.get()))
         return;
     const qint64 due = originUs + offset + presentationDelayUs();
-    const int steps = outputSteps(delta, fps);
-    queue({ current, frame.pts, due, true });
-    if (steps > 1 && !busy) {
-        busy = true;
-        const double start = previousPts;
-        const double budget = delta * (steps > 2 ? 0.96 : 0.8);
-        worker.start([this, first = previous, current, gen = generation, start, delta, due, steps, method = method, budget] {
-            const auto enqueue = [this, first, current, start, delta, due, steps](int step, const VideoFrameRef& image) {
-                if (image == first || image == current)
-                    return;
-                const double phase = double(step) / steps;
-                const qint64 deadline = due - std::llround((1 - phase) * delta * 1.e6);
-                // Old jobs may complete after their source frame has already been shown.
-                if (clock.nsecsElapsed() / 1000 - deadline < 1000000 / fps) {
-                    if (compare) attachComparisonFrame(image.get(), first.get());
-                    queue({ image, start + phase * delta, deadline, false });
-                }
-            };
-            int published = 0;
-            auto images = engine.interpolate(first, current, steps, method, budget,
-                [this, gen, enqueue, &published](int step, const VideoFrameRef& image) {
-                    published = step;
-                    QMetaObject::invokeMethod(this, [this, gen, enqueue, step, image] {
-                        if (gen != generation)
-                            return;
-                        interpolatorName = "RIFE";
-                        enqueue(step, image);
-                        deliver();
-                    }, Qt::QueuedConnection);
-                });
-            const char* used = engine.interpolator();
-            QMetaObject::invokeMethod(
-                this,
-                [this, gen, enqueue, published, used, images = std::move(images)] {
-                    busy = false;
-                    if (gen != generation)
-                        return;
-                    interpolatorName = used;
-                    if (images.empty()) {
-                        auto latest = previous;
-                        const double pts = previousPts;
-                        reset();
-                        retryAfterUs = clock.nsecsElapsed() / 1000 + 1000000;
-                        if (latest) {
-                            if (auto* copy = av_frame_clone(latest.get()))
-                                present({ copy, pts, 1.0 / 30.0, false }, 0, 0);
-                        }
-                        setStatus(QStringLiteral("Interpolation unavailable · using source frames"));
-                        return;
-                    }
-                    if (!message.isEmpty())
-                        setStatus({});
-                    for (size_t i = published; i < images.size(); ++i)
-                        enqueue(int(i + 1), images[i]);
-                    deliver();
-                },
-                Qt::QueuedConnection);
-        });
+    // Nothing is generated towards a damaged picture or across a long gap. A shorter gap, such as
+    // a skipped game frame, gets the work of one 30 fps interval, with each image held longer.
+    const int steps = damaged || delta > .1 ? 1 : std::min(outputSteps(delta, fps), outputSteps(1 / 30.0, fps));
+    queue({ current, frame.pts, due, true, lost });
+    if (steps > 1) {
+        Pair pair { previous, current, previousPts, delta, due, steps };
+        if (busy)
+            waiting = std::move(pair);
+        else
+            generate(std::move(pair));
     }
     previous = current;
     previousPts = frame.pts;
     deliver();
+}
+
+// A pair that arrived while the worker was busy runs next, unless its frames would all be late.
+void FrameScheduler::startWaiting()
+{
+    if (busy || !waiting)
+        return;
+    Pair pair = std::move(*waiting);
+    waiting.reset();
+    const qint64 lastDeadline = pair.due - std::llround(pair.delta / pair.steps * 1.e6);
+    if (clock.nsecsElapsed() / 1000 + jobUs <= lastDeadline)
+        generate(std::move(pair));
+}
+
+void FrameScheduler::generate(Pair pair)
+{
+    busy = true;
+    const double budget = pair.delta * (pair.steps > 2 ? 0.96 : 0.8);
+    worker.start([this, pair = std::move(pair), gen = generation, method = method, budget] {
+        const auto enqueue = [this, pair](int step, const VideoFrameRef& image) {
+            if (image == pair.first || image == pair.current)
+                return;
+            const double phase = double(step) / pair.steps;
+            const qint64 deadline = pair.due - std::llround((1 - phase) * pair.delta * 1.e6);
+            // Old jobs may complete after their source frame has already been shown.
+            if (clock.nsecsElapsed() / 1000 - deadline < 1000000 / fps) {
+                if (compare) attachComparisonFrame(image.get(), pair.first.get());
+                queue({ image, pair.start + phase * pair.delta, deadline, false });
+            }
+        };
+        int published = 0;
+        const qint64 started = clock.nsecsElapsed() / 1000;
+        auto images = engine.interpolate(pair.first, pair.current, pair.steps, method, budget,
+            [this, gen, enqueue, &published](int step, const VideoFrameRef& image) {
+                published = step;
+                QMetaObject::invokeMethod(this, [this, gen, enqueue, step, image] {
+                    if (gen != generation)
+                        return;
+                    interpolatorName = "RIFE";
+                    enqueue(step, image);
+                    deliver();
+                }, Qt::QueuedConnection);
+            });
+        const qint64 elapsed = clock.nsecsElapsed() / 1000 - started;
+        const char* used = engine.interpolator();
+        QMetaObject::invokeMethod(
+            this,
+            [this, gen, enqueue, published, used, elapsed, images = std::move(images)] {
+                busy = false;
+                jobUs = jobUs ? (3 * jobUs + elapsed) / 4 : elapsed;
+                if (gen != generation)
+                    return startWaiting();
+                interpolatorName = used;
+                if (images.empty()) {
+                    auto latest = previous;
+                    const double pts = previousPts;
+                    reset();
+                    retryAfterUs = clock.nsecsElapsed() / 1000 + 1000000;
+                    if (latest) {
+                        if (auto* copy = av_frame_clone(latest.get()))
+                            present({ copy, pts, 1.0 / 30.0, false }, 0, 0);
+                    }
+                    setStatus(QStringLiteral("Interpolation unavailable · using source frames"));
+                    return;
+                }
+                if (!message.isEmpty())
+                    setStatus({});
+                for (size_t i = published; i < images.size(); ++i)
+                    enqueue(int(i + 1), images[i]);
+                deliver();
+                startWaiting();
+            },
+            Qt::QueuedConnection);
+    });
 }

@@ -2,6 +2,7 @@
 #include "framescheduler.h"
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -47,21 +48,43 @@ bool repeats(AVFrame* a, AVFrame* b)
 struct Counts {
     int originals = 0;
     quint64 generated = 0;
+    double longestGapMs = 0;
+};
+
+// One transport frame of the 60 Hz stream: the game's pan, how late it arrives, frames the decoder
+// reports lost before it, and whether it never arrives at all.
+struct Arrival {
+    int pan;
+    int lateMs = 0;
+    int lost = 0;
+    bool missing = false;
 };
 
 // Submits 60 transport frames at their real 60 Hz times, as the decoder would.
-Counts play(int fps, const std::function<int(int)>& panAt)
+Counts play(int fps, const std::function<Arrival(int)>& at)
 {
     Counts counts;
-    FrameScheduler scheduler([&](ChiakiFfmpegFrame frame, int, qint64) { av_frame_free(&frame.frame); ++counts.originals; });
-    scheduler.setRate(fps);
     QElapsedTimer clock;
+    qint64 lastShownUs = -1;
+    FrameScheduler scheduler([&](ChiakiFfmpegFrame frame, int, qint64) {
+        av_frame_free(&frame.frame);
+        ++counts.originals;
+        const qint64 shown = clock.nsecsElapsed() / 1000;
+        // The first source interval only primes the pair.
+        if (lastShownUs >= 0 && shown > 150000)
+            counts.longestGapMs = std::max(counts.longestGapMs, (shown - lastShownUs) / 1000.0);
+        lastShownUs = shown;
+    });
+    scheduler.setRate(fps);
     clock.start();
     for (int i = 0; i < 60; ++i) {
+        const Arrival arrival = at(i);
+        if (arrival.missing)
+            continue;
         const double pts = i / 60.0;
-        while (clock.nsecsElapsed() < qint64(pts * 1e9))
+        while (clock.nsecsElapsed() < qint64(pts * 1e9) + arrival.lateMs * 1000000LL)
             QCoreApplication::processEvents(QEventLoop::AllEvents, 1);
-        scheduler.submit({ picture(panAt(i)), pts, 1 / 60.0, false }, 0, 0);
+        scheduler.submit({ picture(arrival.pan), pts, 1 / 60.0, false }, arrival.lost, 0);
     }
     while (clock.nsecsElapsed() < 1300000000LL)
         QCoreApplication::processEvents(QEventLoop::AllEvents, 1);
@@ -70,9 +93,19 @@ Counts play(int fps, const std::function<int(int)>& panAt)
     return counts;
 }
 
+Arrival steady(int pan) { return { pan }; }
+
+bool expectSmooth(const char* name, Counts counts, int minGenerated, double maxGapMs)
+{
+    std::printf("%s: %d source + %llu generated, longest gap %.1f ms\n", name, counts.originals, counts.generated,
+        counts.longestGapMs);
+    return int(counts.generated) >= minGenerated && counts.longestGapMs <= maxGapMs;
+}
+
 bool expect(const char* name, Counts counts, int minOriginals, int maxOriginals, int minGenerated, int maxGenerated)
 {
-    std::printf("%s: %d source + %llu generated\n", name, counts.originals, counts.generated);
+    std::printf("%s: %d source + %llu generated, longest gap %.1f ms\n", name, counts.originals, counts.generated,
+        counts.longestGapMs);
     return counts.originals >= minOriginals && counts.originals <= maxOriginals && int(counts.generated) >= minGenerated
         && int(counts.generated) <= maxGenerated;
 }
@@ -101,8 +134,21 @@ int main(int argc, char** argv)
         return 77;
     // Compile the GPU kernels once, as the app does before a stream needs them.
     FrameEngine().interpolate(ownVideoFrame(picture(0)), ownVideoFrame(picture(2)), 2);
-    const bool ok = expect("60 fps game at 60", play(60, [](int i) { return 2 * i; }), 57, 60, 0, 0)
-        & expect("30 fps game in a 60 Hz stream at 60", play(60, [](int i) { return 4 * (i / 2); }), 29, 30, 25, 29)
-        & expect("60 fps game at 120", play(120, [](int i) { return 2 * i; }), 57, 60, 50, 59);
+    const auto thirty = [](int i) { return 4 * (i / 2); };
+    // Game frame 15 is never drawn, so frame 14 fills four transport frames and the pan jumps.
+    const auto skipped = [](int i) { return i == 30 || i == 31 ? 56 : 4 * (i / 2); };
+    const bool ok = expect("60 fps game at 60", play(60, [](int i) { return steady(2 * i); }), 57, 60, 0, 0)
+        & expect("30 fps game in a 60 Hz stream at 60", play(60, [&](int i) { return steady(thirty(i)); }), 29, 30, 25, 29)
+        & expect("60 fps game at 120", play(120, [](int i) { return steady(2 * i); }), 57, 60, 50, 59)
+        // Only the pair ending at the damaged picture goes without generated frames: one 33 ms hold.
+        & expectSmooth("lost frame in a 30 fps game at 60",
+            play(60, [&](int i) { return Arrival { thirty(i), 0, i == 30, i == 29 }; }), 24, 40)
+        // Two generated frames bridge the 67 ms gap. The first is due before the next picture arrives,
+        // so it follows the last one shown by about 29 ms instead of 22.
+        & expect("skipped game frame at 90", play(90, [&](int i) { return steady(skipped(i)); }), 29, 29, 50, 58)
+        & expectSmooth("skipped game frame at 90", play(90, [&](int i) { return steady(skipped(i)); }), 50, 35)
+        // The late frame holds the picture for its lateness plus the look-ahead, once.
+        & expectSmooth("frame 50 ms late at 60",
+            play(60, [&](int i) { return Arrival { thirty(i), i >= 30 && i <= 32 ? 50 - (i - 30) * 17 : 0 }; }), 24, 75);
     return ok ? 0 : 1;
 }

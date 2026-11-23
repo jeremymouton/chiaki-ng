@@ -13,6 +13,7 @@ using FrameEngine = VulkanFrames;
 #include <QTimer>
 #include <deque>
 #include <functional>
+#include <optional>
 
 class FrameScheduler : public QObject {
 public:
@@ -39,8 +40,17 @@ private:
         double pts;
         qint64 due;
         bool original;
+        int lost = 0;
+    };
+    struct Pair {
+        VideoFrameRef first, current;
+        double start, delta;
+        qint64 due;
+        int steps;
     };
     void queue(Output output);
+    void generate(Pair pair);
+    void startWaiting();
     void warmUp();
     void deliver();
     void setStatus(const QString& value);
@@ -52,7 +62,9 @@ private:
     QTimer timer;
     std::deque<Output> pending;
     VideoFrameRef previous;
+    std::optional<Pair> waiting;
     double previousPts = 0, originPts = 0, lastPts = -1;
+    qint64 jobUs = 0;
     qint64 originUs = 0;
     qint64 retryAfterUs = 0;
     FrameGenerationMethod method = FrameGenerationMethod::Motion;
