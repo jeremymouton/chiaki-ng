@@ -44,6 +44,7 @@ class StreamSession;
 class QmlBackend;
 class TvMenu;
 class FrameScheduler;
+class RtxVideo;
 class QOffscreenSurface;
 class QOpenGLContext;
 class QOpenGLFramebufferObject;
@@ -169,6 +170,8 @@ public:
     void setPictureDetail(int strength);
 #ifdef CHIAKI_FRAME_GENERATION
     QJsonObject frameGenerationState() const;
+    QJsonObject rtxVideoState() const;
+    void setRtxVideoQuality(int quality);
     bool generatingFrames() const { return generation_rate.loadAcquire() > 0; }
     void setFrameGenerationTarget(int fps);
     void setFrameGenerationMethod(int value);
@@ -212,6 +215,7 @@ signals:
     void picturePanelShown();
     void picturePanelHidden(const QString &hint);
     void frameGenerationChanged();
+    void rtxVideoChanged();
     void hasVideoChanged();
     void droppedFramesChanged();
     void keepVideoChanged();
@@ -427,6 +431,20 @@ private:
                            const pl_frame &source, const pl_frame &display,
                            const pl_render_params &params, pl_overlay *overlays, pl_overlay_part *parts);
     pl_tex original_picture = {};
+    QAtomicInteger<int> rtx_quality = 0;
+    QAtomicInteger<int> rtx_supported = 0;
+#ifdef CHIAKI_RTX_VIDEO
+    std::unique_ptr<RtxVideo> rtx_video;
+    bool rtx_failed = false;
+    pl_renderer rtx_renderer = {};
+    pl_tex rtx_input = {}, rtx_output = {};
+    uint64_t rtx_signature = 0;
+    uint64_t rtx_queue_generation = 0;
+    int rtx_cached_quality = 0;
+    bool renderRtxVideo(const pl_frame *source, const pl_frame &target, uint64_t signature,
+                        uint64_t queueGeneration, pl_frame &out);
+    void releaseRtxVideo();
+#endif
     std::array<pl_tex, 4> original_planes{};
     bool renderOriginalPicture(const pl_frame &source, const pl_frame &display, const QSize &size);
     void releaseOriginalPicture();

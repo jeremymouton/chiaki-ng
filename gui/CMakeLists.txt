@@ -95,6 +95,13 @@ elseif(WIN32)
 	)
 endif()
 
+# The RTX Video SDK license forbids using it under an open-source license, so builds that
+# include it are for personal use and the SDK is never part of this source tree.
+set(CHIAKI_RTX_VIDEO_SDK "" CACHE PATH "NVIDIA RTX Video SDK folder for a personal Windows build")
+if(WIN32 AND CHIAKI_RTX_VIDEO_SDK)
+	list(APPEND SOURCE_FILES src/rtxvideo/rtxvideo.cpp)
+endif()
+
 if(APPLE)
     set(TV_VIEW_SOURCE src/tv/macview.mm)
 else()
@@ -124,6 +131,55 @@ target_link_libraries(placebo-libav-impl PkgConfig::LIBPLACEBO FFMPEG::avcodec F
 target_link_libraries(chiaki PkgConfig::LIBPLACEBO placebo-libav-impl)
 if(APPLE OR WIN32)
 	target_compile_definitions(chiaki PRIVATE CHIAKI_FRAME_GENERATION)
+endif()
+option(CHIAKI_ENABLE_RIFE "Build Windows Local Motion with ncnn Vulkan frame interpolation" OFF)
+if(WIN32 AND CHIAKI_ENABLE_RIFE)
+    find_package(ncnn CONFIG REQUIRED)
+    if(NOT NCNN_VULKAN)
+        message(FATAL_ERROR "RIFE requires an ncnn build with Vulkan support")
+    endif()
+
+    set(rife_vendor "${PROJECT_SOURCE_DIR}/third-party/rife-ncnn-vulkan")
+    foreach(shader rife_v4_timestep warp warp_pack4)
+        set(source "${rife_vendor}/${shader}.comp")
+        set(header "${CMAKE_CURRENT_BINARY_DIR}/${shader}.comp.hex.h")
+        add_custom_command(OUTPUT "${header}"
+            COMMAND ${CMAKE_COMMAND} "-DSHADER_SRC=${source}" "-DSHADER_COMP_HEADER=${header}"
+                -P "${rife_vendor}/generate_shader_comp_header.cmake"
+            DEPENDS "${source}" "${rife_vendor}/generate_shader_comp_header.cmake"
+            VERBATIM)
+        list(APPEND rife_shader_headers "${header}")
+    endforeach()
+    add_library(chiaki-rife STATIC src/framegen/rifeframes.cpp "${rife_vendor}/warp.cpp" ${rife_shader_headers})
+    target_include_directories(chiaki-rife PRIVATE "${rife_vendor}" "${CMAKE_CURRENT_BINARY_DIR}")
+    target_link_libraries(chiaki-rife PRIVATE ncnn Qt::Core FFMPEG::avutil)
+    target_compile_definitions(chiaki-rife INTERFACE CHIAKI_RIFE)
+    target_link_libraries(chiaki chiaki-rife)
+
+    set(rife_model "${rife_vendor}/models/rife-v4.6")
+    set(rife_licenses "${rife_vendor}/LICENSE" "${rife_vendor}/NCNN-LICENSE.txt")
+    add_custom_command(TARGET chiaki POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${rife_model}" "$<TARGET_FILE_DIR:chiaki>/rife-v4.6"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${rife_licenses} "$<TARGET_FILE_DIR:chiaki>/rife-v4.6"
+        VERBATIM)
+    install(DIRECTORY "${rife_model}" DESTINATION bin)
+    install(FILES ${rife_licenses} DESTINATION bin/rife-v4.6)
+    get_target_property(ncnn_type ncnn TYPE)
+    if(ncnn_type STREQUAL "SHARED_LIBRARY")
+        add_custom_command(TARGET chiaki POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:ncnn>" "$<TARGET_FILE_DIR:chiaki>"
+            VERBATIM)
+        install(FILES "$<TARGET_FILE:ncnn>" DESTINATION bin)
+    endif()
+endif()
+if(WIN32 AND CHIAKI_RTX_VIDEO_SDK)
+	target_include_directories(chiaki PRIVATE ${CHIAKI_RTX_VIDEO_SDK}/include)
+	target_link_libraries(chiaki ${CHIAKI_RTX_VIDEO_SDK}/lib/Windows/x64/nvsdk_ngx_d.lib advapi32 user32)
+	target_compile_definitions(chiaki PRIVATE CHIAKI_RTX_VIDEO)
+	add_custom_command(TARGET chiaki POST_BUILD
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different
+			"${CHIAKI_RTX_VIDEO_SDK}/bin/Windows/x64/rel/nvngx_vsr.dll" "$<TARGET_FILE_DIR:chiaki>"
+		VERBATIM)
 endif()
 
 target_link_libraries(chiaki chiaki-lib)
@@ -221,6 +277,9 @@ if(CHIAKI_ENABLE_TESTS)
         add_executable(chiaki-frame-generation-bench tests/framegenbench.cpp src/framegen/vulkanframes.cpp)
         target_include_directories(chiaki-frame-generation-bench PRIVATE include src/framegen)
         target_link_libraries(chiaki-frame-generation-bench PRIVATE Qt::Gui FFMPEG::avutil PkgConfig::LIBPLACEBO)
+        if(TARGET chiaki-rife)
+            target_link_libraries(chiaki-frame-generation-bench PRIVATE chiaki-rife)
+        endif()
         add_executable(chiaki-frame-cadence-test tests/framecadence.cpp src/framegen/cadence.cpp
             src/framegen/framescheduler.cpp ${FRAME_ENGINE_SOURCES})
         target_include_directories(chiaki-frame-cadence-test PRIVATE include src/framegen)

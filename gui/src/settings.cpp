@@ -787,6 +787,16 @@ void Settings::SetPictureDetail(int strength)
     settings.setValue("settings/picture_detail", qBound(0, strength, 100));
 }
 
+int Settings::GetRtxVideoQuality() const
+{
+    return qBound(0, settings.value("settings/rtx_video_quality", 0).toInt(), 4);
+}
+
+void Settings::SetRtxVideoQuality(int quality)
+{
+    settings.setValue("settings/rtx_video_quality", qBound(0, quality, 4));
+}
+
 PlaceboPreset Settings::GetPlaceboPreset() const
 {
 	auto v = settings.value("settings/placebo_preset", placebo_preset_values[placebo_preset_default]).toString();

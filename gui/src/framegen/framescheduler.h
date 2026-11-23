@@ -25,9 +25,12 @@ public:
     static const AVFrame *comparisonSource(const AVFrame *image);
     quint64 generatedFrames() const { return generated_frames; }
     int rate() const { return fps; }
+    int delayMs() const;
     void reset();
     void submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery);
     QString status() const { return message; }
+    // The technique behind the latest generated frames, when the engine distinguishes them.
+    const char* interpolator() const { return interpolatorName; }
     std::function<void()> statusChanged;
 
 private:
@@ -41,6 +44,7 @@ private:
     void warmUp();
     void deliver();
     void setStatus(const QString& value);
+    qint64 presentationDelayUs() const;
     Present present;
     FrameEngine engine;
     QThreadPool worker;
@@ -56,6 +60,7 @@ private:
     quint64 generation = 0;
     quint64 generated_frames = 0;
     bool busy = false;
+    const char* interpolatorName = nullptr;
     bool warmed = false;
     bool compare = false;
     QString message;

@@ -1,10 +1,14 @@
 #include "vulkanframes.h"
+#ifdef CHIAKI_RIFE
+#include "rifeframes.h"
+#endif
 #include <QDebug>
 #include <QScreen>
 #include <libplacebo/dispatch.h>
 #include <libplacebo/shaders/custom.h>
 #include <libplacebo/vulkan.h>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -627,6 +631,13 @@ struct VulkanFrames::Impl {
     pl_dispatch dispatch = nullptr;
     pl_tex source[2][3] {}, pyramid[2][levels - 1] {}, coarse[2] {}, coherent[2] {}, fine[2] {}, output[7][3] {};
     pl_buf decision = nullptr;
+    const char* interpolator = nullptr;
+    bool neural = true;
+#ifdef CHIAKI_RIFE
+    std::array<int, 9> overruns {};
+    std::array<std::chrono::steady_clock::time_point, 9> retryRifeAfter {};
+    std::shared_ptr<RifeFrames> rife;
+#endif
 
     ~Impl()
     {
@@ -794,9 +805,10 @@ struct VulkanFrames::Impl {
     }
 };
 
-VulkanFrames::VulkanFrames()
+VulkanFrames::VulkanFrames(bool allowNeural)
     : d(std::make_unique<Impl>())
 {
+    d->neural = allowNeural;
 }
 VulkanFrames::~VulkanFrames() = default;
 
@@ -830,9 +842,41 @@ int VulkanFrames::displayHz(QScreen* screen, void*)
     return hz > 1 ? int(std::lround(hz)) : 60;
 }
 
-std::vector<VideoFrameRef> VulkanFrames::interpolate(
-    const VideoFrameRef& previous, const VideoFrameRef& current, int multiplier, FrameGenerationMethod method)
+const char* VulkanFrames::interpolator() const { return d->interpolator; }
+
+std::vector<VideoFrameRef> VulkanFrames::interpolate(const VideoFrameRef& previous, const VideoFrameRef& current,
+    int multiplier, FrameGenerationMethod method, double budgetSeconds, const GeneratedFrameReady& ready)
 {
+    d->interpolator = method == FrameGenerationMethod::Motion ? "block matching" : nullptr;
+#ifdef CHIAKI_RIFE
+    if (method == FrameGenerationMethod::Motion && d->neural && multiplier >= 2 && multiplier <= 8
+        && std::chrono::steady_clock::now() >= d->retryRifeAfter[multiplier]
+        && RifeFrames::accepts(previous.get()) && RifeFrames::accepts(current.get())
+        && previous->width == current->width && previous->height == current->height) {
+        if (!d->rife)
+            d->rife = RifeFrames::shared();
+        if (d->rife) {
+            const auto start = std::chrono::steady_clock::now();
+            std::vector<VideoFrameRef> frames;
+            if (d->rife->interpolate(previous, current, multiplier, frames, ready)) {
+                const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+                // Three pairs in a row that miss their interval mean this GPU cannot keep up.
+                auto& overruns = d->overruns[multiplier];
+                overruns = budgetSeconds > 0 && seconds > budgetSeconds ? overruns + 1 : 0;
+                if (overruns >= 3) {
+                    d->retryRifeAfter[multiplier] = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                    overruns = 0;
+                    qWarning() << "RIFE needs" << seconds * 1000 << "ms per pair at" << multiplier
+                               << "times source cadence; temporarily using block matching";
+                }
+                d->interpolator = "RIFE";
+                return frames;
+            }
+            qWarning() << "RIFE interpolation failed; using block matching";
+        }
+        d->neural = false;
+    }
+#endif
     Layout layout;
     std::lock_guard<std::mutex> guard(context().lock);
     if (!accepts(previous.get()) || !accepts(current.get()) || previous->width != current->width

@@ -96,6 +96,7 @@ TvMenu::TvMenu(QmlMainWindow* window, QObject* root)
         if (d->ready && pictureOpen() && d->visible) refresh();
     });
     connect(window, &QmlMainWindow::frameGenerationChanged, this, &TvMenu::refresh);
+    connect(window, &QmlMainWindow::rtxVideoChanged, this, &TvMenu::refresh);
     connect(window, &QWindow::widthChanged, this, &TvMenu::layout);
     connect(window, &QWindow::heightChanged, this, &TvMenu::layout);
     auto backend = window->getBackend();
@@ -358,6 +359,8 @@ void TvMenu::sendState()
     const auto motion = d->window->frameGenerationState();
     if (!motion.isEmpty()) state.insert("motion", motion);
 #endif
+    const auto rtx = d->window->rtxVideoState();
+    if (!rtx.isEmpty()) state.insert("rtxVideo", rtx);
     d->view->evaluate(
         "window.tvUpdate(" + QString::fromUtf8(QJsonDocument(state).toJson(QJsonDocument::Compact)) + ")");
 }
@@ -422,6 +425,10 @@ void TvMenu::receive(const QJsonObject& m)
             QMetaObject::invokeMethod(d->root, "tvSubmit", Q_ARG(QVariant, m["id"].toVariant()),
                 Q_ARG(QVariant, m["button"].toVariant()),
                 Q_ARG(QVariant, m["fields"].toObject().toVariantMap()));
+        return;
+    }
+    if (action == "rtxVideo") {
+        d->window->setRtxVideoQuality(m["value"].toInt());
         return;
     }
 #ifdef CHIAKI_FRAME_GENERATION

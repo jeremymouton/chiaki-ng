@@ -391,6 +391,8 @@ class Settings : public QObject
 		int GetFrameGenerationTarget() const;
 		void SetFrameGenerationTarget(int fps);
 		int GetPictureDetail() const;
+		int GetRtxVideoQuality() const;
+		void SetRtxVideoQuality(int quality);
 		void SetPictureDetail(int strength);
 		PlaceboPreset GetPlaceboPreset() const;
 		void SetPlaceboPreset(PlaceboPreset preset);

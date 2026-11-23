@@ -726,6 +726,17 @@ function section() {
                 list.append(toggle);
                 if (motionOpen) list.append(motionChoices());
             }
+            if (state.rtxVideo) {
+                const block = el("fieldset", "choice-setting");
+                const name = "RTX Video Super Resolution";
+                block.append(el("legend", "", name));
+                const levels = ["Off", "Low", "Medium", "High", "Ultra"].map((label, value) => ({ label, value }));
+                block.append(choiceStrip(name, "rtx-", levels, state.rtxVideo.quality,
+                    (value) => send("rtxVideo", { value })));
+                block.append(el("p", "setting-help",
+                    "Sharpens enlarged SDR video on supported NVIDIA GPUs."));
+                list.append(block);
+            }
             continue;
         }
         if (group === "Picture" && !expandedPicture && !["videoPreset", "vSyncEnabled"].includes(key))
@@ -908,10 +919,11 @@ function motionChoices() {
         b.setAttribute("aria-pressed", String(motion.target === value));
         choices.append(b);
     }
-    let rateNote = "For 30 fps games · Adds about 40 ms of delay";
+    const delay = motion.delayMs || 40;
+    let rateNote = `For 30 fps games · Adds about ${delay} ms of delay`;
     if (motion.status) rateNote = motion.status;
     else if (motion.target && !motion.rate) rateNote = "Using source frames.";
-    else if (motion.target > motion.rate) rateNote = "Limited to " + motion.rate + " fps · About 40 ms delay";
+    else if (motion.target > motion.rate) rateNote = `Limited to ${motion.rate} fps · About ${delay} ms delay`;
     target.append(targetLabel, choices, el("p", "motion-note", rateNote));
 
     const technique = el("fieldset");

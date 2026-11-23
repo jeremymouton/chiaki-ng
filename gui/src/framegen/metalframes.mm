@@ -251,7 +251,8 @@ int MetalFrames::displayHz(QScreen* qtScreen, void* windowView)
     return 60;
 }
 std::vector<VideoFrameRef> MetalFrames::interpolate(
-    const VideoFrameRef& previous, const VideoFrameRef& current, int multiplier, FrameGenerationMethod method)
+    const VideoFrameRef& previous, const VideoFrameRef& current, int multiplier, FrameGenerationMethod method, double,
+    const GeneratedFrameReady&)
 {
     @autoreleasepool {
         std::vector<VideoFrameRef> result;

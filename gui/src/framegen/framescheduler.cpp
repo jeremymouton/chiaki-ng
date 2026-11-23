@@ -5,8 +5,6 @@
 #include <cstring>
 
 namespace {
-// One source interval of look-ahead plus a small GPU and timer allowance.
-constexpr qint64 presentationDelayUs = 39500;
 char comparisonTag;
 
 void freeComparisonFrame(void *, uint8_t *data)
@@ -68,6 +66,7 @@ void FrameScheduler::reset()
     timer.stop();
     pending.clear();
     previous.reset();
+    interpolatorName = nullptr;
     retryAfterUs = 0;
     lastPts = -1;
     setStatus({});
@@ -84,13 +83,28 @@ void FrameScheduler::setRate(int value, FrameGenerationMethod newMethod)
         warmUp();
 }
 
+qint64 FrameScheduler::presentationDelayUs() const
+{
+#ifdef CHIAKI_RIFE
+    // A second interpolation pass at 90 fps needs a little more presentation margin.
+    if (fps >= 90 && method == FrameGenerationMethod::Motion)
+        return 45000;
+#endif
+    return 39500;
+}
+
+int FrameScheduler::delayMs() const
+{
+    return int((presentationDelayUs() + 500) / 1000);
+}
+
 // The first interpolation compiles the GPU kernels, which can take most of a second.
 // Compiling them on small blank frames lets a stream start with frame generation running.
 void FrameScheduler::warmUp()
 {
     warmed = true;
     busy = true;
-    worker.start([this] {
+    worker.start([this, steps = fps >= 90 ? 3 : 2] {
         for (AVPixelFormat format : { AV_PIX_FMT_NV12, AV_PIX_FMT_P010LE }) {
             auto blank = ownVideoFrame(av_frame_alloc());
             blank->format = format;
@@ -101,7 +115,7 @@ void FrameScheduler::warmUp()
             for (int i = 0; i < 2; ++i)
                 memset(blank->data[i], 0, size_t(blank->linesize[i]) * (i ? 36 : 72));
             for (int m = 0; validFrameGenerationMethod(m); ++m)
-                engine.interpolate(blank, blank, 2, FrameGenerationMethod(m));
+                engine.interpolate(blank, blank, m == int(FrameGenerationMethod::Motion) ? steps : 2, FrameGenerationMethod(m));
         }
         QMetaObject::invokeMethod(this, [this] { busy = false; }, Qt::QueuedConnection);
     });
@@ -133,7 +147,7 @@ void FrameScheduler::deliver()
         lastPts = std::prev(end)->pts;
         pending.erase(pending.begin(), end);
         if (image)
-            present({ image, pts + presentationDelayUs / 1.e6, 1.0 / fps, false }, 0, 0);
+            present({ image, pts + presentationDelayUs() / 1.e6, 1.0 / fps, false }, 0, 0);
     }
     if (!pending.empty()) {
         const qint64 waitUs = pending.front().due - clock.nsecsElapsed() / 1000;
@@ -160,8 +174,9 @@ void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
     auto current = ownVideoFrame(frame.frame);
     const double delta = frame.pts - previousPts;
     const qint64 offset = std::llround((frame.pts - originPts) * 1.e6);
+    const qint64 arrivalError = now - originUs - offset;
     if (previous
-        && (delta <= 0 || delta > .050 || std::abs(now - originUs - offset) > 45000
+        && (delta <= 0 || delta > .050 || std::abs(arrivalError) > 45000
             || previous->format != current->format || previous->width != current->width
             || previous->height != current->height))
         reset();
@@ -169,27 +184,56 @@ void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
         originPts = previousPts = frame.pts;
         originUs = now;
         previous = current;
-        queue({ current, frame.pts, now + presentationDelayUs, true });
+        queue({ current, frame.pts, now + presentationDelayUs(), true });
         deliver();
         return;
     }
+#ifdef CHIAKI_RIFE
+    // Track slow drift between the console clock and arrival times without following packet jitter.
+    originUs += std::clamp(arrivalError / 8, qint64(-500), qint64(500));
+#endif
 
     if (delta < .025 && repeatsFrame(previous.get(), current.get()))
         return;
-    const qint64 due = originUs + offset + presentationDelayUs;
+    const qint64 due = originUs + offset + presentationDelayUs();
     const int steps = outputSteps(delta, fps);
     queue({ current, frame.pts, due, true });
     if (steps > 1 && !busy) {
         busy = true;
         const double start = previousPts;
-        worker.start([this, first = previous, current, gen = generation, start, delta, due, steps, method = method] {
-            auto images = engine.interpolate(first, current, steps, method);
+        const double budget = delta * (steps > 2 ? 0.96 : 0.8);
+        worker.start([this, first = previous, current, gen = generation, start, delta, due, steps, method = method, budget] {
+            const auto enqueue = [this, first, current, start, delta, due, steps](int step, const VideoFrameRef& image) {
+                if (image == first || image == current)
+                    return;
+                const double phase = double(step) / steps;
+                const qint64 deadline = due - std::llround((1 - phase) * delta * 1.e6);
+                // Old jobs may complete after their source frame has already been shown.
+                if (clock.nsecsElapsed() / 1000 - deadline < 1000000 / fps) {
+                    if (compare) attachComparisonFrame(image.get(), first.get());
+                    queue({ image, start + phase * delta, deadline, false });
+                }
+            };
+            int published = 0;
+            auto images = engine.interpolate(first, current, steps, method, budget,
+                [this, gen, enqueue, &published](int step, const VideoFrameRef& image) {
+                    published = step;
+                    QMetaObject::invokeMethod(this, [this, gen, enqueue, step, image] {
+                        if (gen != generation)
+                            return;
+                        interpolatorName = "RIFE";
+                        enqueue(step, image);
+                        deliver();
+                    }, Qt::QueuedConnection);
+                });
+            const char* used = engine.interpolator();
             QMetaObject::invokeMethod(
                 this,
-                [this, first, current, gen, start, delta, due, steps, images = std::move(images)] {
+                [this, gen, enqueue, published, used, images = std::move(images)] {
                     busy = false;
                     if (gen != generation)
                         return;
+                    interpolatorName = used;
                     if (images.empty()) {
                         auto latest = previous;
                         const double pts = previousPts;
@@ -204,16 +248,8 @@ void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
                     }
                     if (!message.isEmpty())
                         setStatus({});
-                    for (size_t i = 0; i < images.size(); ++i) {
-                        if (images[i] == first || images[i] == current) continue;
-                        const double phase = double(i + 1) / steps;
-                        const qint64 deadline = due - std::llround((1 - phase) * delta * 1.e6);
-                        // Old jobs may complete after their source frame has already been shown.
-                        if (clock.nsecsElapsed() / 1000 - deadline < 1000000 / fps) {
-                            if (compare) attachComparisonFrame(images[i].get(), first.get());
-                            queue({ images[i], start + phase * delta, deadline, false });
-                        }
-                    }
+                    for (size_t i = published; i < images.size(); ++i)
+                        enqueue(int(i + 1), images[i]);
                     deliver();
                 },
                 Qt::QueuedConnection);

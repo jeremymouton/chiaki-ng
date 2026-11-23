@@ -6,6 +6,9 @@
 #ifdef CHIAKI_HAVE_TV_MENU
 #include "tvmenu.h"
 #endif
+#ifdef CHIAKI_RTX_VIDEO
+#include "rtxvideo/rtxvideo.h"
+#endif
 #include "qmlbackend.h"
 #include "qmlsvgprovider.h"
 #include "chiaki/log.h"
@@ -233,6 +236,7 @@ private:
         if (target) {
             const auto methods = motion.value("methods").toArray();
             input += tr("\nFrame gen %1 fps · %2").arg(target).arg(methods.at(motion.value("method").toInt()).toString());
+            if (!motion.value("engine").toString().isEmpty()) input += " · " + motion.value("engine").toString();
             const int limit = motion.value("rate").toInt();
             if (!motion.value("status").toString().isEmpty()) input += "\n" + motion.value("status").toString();
             else if (!limit) input += tr(" · Source frames");
@@ -2599,6 +2603,9 @@ QmlMainWindow::~QmlMainWindow()
     if (pl_gpu gpu = placeboGpu()) {
         releaseOriginalPicture();
         releasePictureLens();
+#ifdef CHIAKI_RTX_VIDEO
+        releaseRtxVideo();
+#endif
         pl_unmap_avframe(gpu, &direct_frame);
         if (quick_tex)
             pl_tex_destroy(gpu, &quick_tex);
@@ -2926,6 +2933,111 @@ void QmlMainWindow::setPictureSplit(int percent)
     requestOverlayUpdate();
 }
 
+QJsonObject QmlMainWindow::rtxVideoState() const
+{
+#ifdef CHIAKI_RTX_VIDEO
+    if (rtx_supported.loadRelaxed() && render_backend == RenderBackend::Vulkan)
+        return {{"quality", rtx_quality.loadRelaxed()}};
+#endif
+    return {};
+}
+
+void QmlMainWindow::setRtxVideoQuality(int quality)
+{
+    quality = qBound(0, quality, 4);
+    settings->SetRtxVideoQuality(quality);
+    if (rtx_quality.fetchAndStoreOrdered(quality) == quality) return;
+    emit rtxVideoChanged();
+    requestOverlayUpdate();
+}
+
+#ifdef CHIAKI_RTX_VIDEO
+void QmlMainWindow::releaseRtxVideo()
+{
+    rtx_video.reset();
+    pl_renderer_destroy(&rtx_renderer);
+    pl_tex_destroy(placeboGpu(), &rtx_input);
+    pl_tex_destroy(placeboGpu(), &rtx_output);
+}
+
+static pl_frame rgbPicture(pl_tex tex)
+{
+    pl_frame frame{};
+    frame.num_planes = 1;
+    frame.planes[0].texture = tex;
+    frame.planes[0].components = 4;
+    for (int i = 0; i < 4; ++i) frame.planes[0].component_mapping[i] = i;
+    frame.repr = pl_color_repr_rgb;
+    frame.repr.alpha = PL_ALPHA_NONE;
+    frame.color = pl_color_space_bt709;
+    frame.crop = {0, 0, float(tex->params.w), float(tex->params.h)};
+    return frame;
+}
+
+// RTX Video Super Resolution enlarges SDR RGB. The decoded picture is converted at its own
+// size, enlarged by VSR to the exact video area, and then drawn without further scaling.
+bool QmlMainWindow::renderRtxVideo(const pl_frame *source, const pl_frame &target, uint64_t signature,
+                                   uint64_t queueGeneration, pl_frame &out)
+{
+    const int quality = rtx_quality.loadRelaxed();
+    if (!quality || !source || rtx_failed || !rtx_supported.loadRelaxed() || pl_color_space_is_hdr(&source->color))
+        return false;
+    const int width = qRound(fabsf(pl_rect_w(source->crop))), height = qRound(fabsf(pl_rect_h(source->crop)));
+    const int outWidth = qRound(fabsf(pl_rect_w(target.crop))), outHeight = qRound(fabsf(pl_rect_h(target.crop)));
+    if (width <= 0 || height <= 0 || outWidth <= width || outHeight <= height)
+        return false;
+    // Moving a menu or the comparison divider can repaint the same decoded frame.
+    if (rtx_output && rtx_signature == signature && rtx_queue_generation == queueGeneration
+        && rtx_cached_quality == quality && rtx_output->params.w == outWidth && rtx_output->params.h == outHeight) {
+        out = rgbPicture(rtx_output);
+        return true;
+    }
+    rtx_cached_quality = 0;
+    const pl_gpu gpu = placeboGpu();
+    if (!rtx_video) {
+        rtx_video = std::make_unique<RtxVideo>(placebo_vulkan);
+        if (!rtx_video->available()) {
+            rtx_video.reset();
+            rtx_failed = true;
+            rtx_supported.storeRelaxed(0);
+            QMetaObject::invokeMethod(this, [this] { emit rtxVideoChanged(); }, Qt::QueuedConnection);
+            return false;
+        }
+        rtx_renderer = pl_renderer_create(placebo_log, gpu);
+    }
+    pl_tex_params texture{};
+    texture.format = pl_find_named_fmt(gpu, "rgba8");
+    texture.sampleable = texture.renderable = texture.storable = true;
+    texture.w = width;
+    texture.h = height;
+    if (!texture.format || !pl_tex_recreate(gpu, &rtx_input, &texture))
+        return false;
+    texture.w = outWidth;
+    texture.h = outHeight;
+    if (!pl_tex_recreate(gpu, &rtx_output, &texture))
+        return false;
+    pl_frame converted = rgbPicture(rtx_input);
+    struct pl_render_params convert = pl_render_default_params;
+    const struct pl_hook *chroma[] = { chroma_hook };
+    if (chroma_hook) {
+        convert.hooks = chroma;
+        convert.num_hooks = 1;
+    }
+    if (!pl_render_image(rtx_renderer, source, &converted, &convert))
+        return false;
+    if (!rtx_video->upscale(rtx_input, rtx_output, quality)) {
+        rtx_failed = true;
+        qCWarning(chiakiGui) << "RTX Video Super Resolution failed; using the regular upscaler";
+        return false;
+    }
+    out = rgbPicture(rtx_output);
+    rtx_signature = signature;
+    rtx_queue_generation = queueGeneration;
+    rtx_cached_quality = quality;
+    return true;
+}
+#endif
+
 void QmlMainWindow::releaseOriginalPicture()
 {
     pl_renderer_destroy(&original_renderer);
@@ -3134,6 +3246,7 @@ void QmlMainWindow::setSettings(Settings *new_settings)
     }
 #endif
     picture_detail.storeRelaxed(settings->GetPictureDetail());
+    rtx_quality.storeRelaxed(settings->GetRtxVideoQuality());
     setVideoPreset(static_cast<VideoPreset>(settings->GetPlaceboPreset()));
     setZoomFactor(settings->GetZoomFactor());
     updatePlacebo();
@@ -3305,7 +3418,8 @@ QJsonObject QmlMainWindow::frameGenerationState() const
     if (!frame_generator) return {};
     return {{"target", settings->GetFrameGenerationTarget()}, {"method", int(settings->GetFrameGenerationMethod())}, {"display", display_hz},
             {"methods", QJsonArray{tr("Local motion"), tr("Camera pan"), tr("Frame blend")}},
-            {"rate", frame_generator->rate()}, {"status", frame_generator->status()}};
+            {"rate", frame_generator->rate()}, {"delayMs", frame_generator->delayMs()}, {"status", frame_generator->status()},
+            {"engine", QString::fromLatin1(frame_generator->interpolator() ? frame_generator->interpolator() : "")}};
 }
 
 void QmlMainWindow::setFrameGenerationMethod(int value)
@@ -5360,12 +5474,16 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
         GET_PROC(vkGetPhysicalDeviceProperties2)
 #undef GET_PROC
 
-        const char *opt_dev_extensions[] = {
+        std::vector<const char *> opt_dev_extensions = {
             VK_KHR_VIDEO_QUEUE_EXTENSION_NAME,
             VK_KHR_VIDEO_DECODE_QUEUE_EXTENSION_NAME,
             VK_KHR_VIDEO_DECODE_H264_EXTENSION_NAME,
             VK_KHR_VIDEO_DECODE_H265_EXTENSION_NAME,
         };
+#ifdef CHIAKI_RTX_VIDEO
+        for (const char *name : RtxVideo::deviceExtensions())
+            opt_dev_extensions.push_back(name);
+#endif
 
         struct pl_vulkan_params vulkan_params = {
             .instance = placebo_vk_inst->instance,
@@ -5373,10 +5491,13 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
             .allow_software = true,
             PL_VULKAN_DEFAULTS
             .extra_queues = VK_QUEUE_VIDEO_DECODE_BIT_KHR,
-            .opt_extensions = opt_dev_extensions,
-            .num_opt_extensions = 4,
+            .opt_extensions = opt_dev_extensions.data(),
+            .num_opt_extensions = int(opt_dev_extensions.size()),
         };
         placebo_vulkan = pl_vulkan_create(placebo_log, &vulkan_params);
+#ifdef CHIAKI_RTX_VIDEO
+        rtx_supported.storeRelaxed(RtxVideo::supports(placebo_vulkan) ? 1 : 0);
+#endif
         if (!placebo_vulkan) {
             fallbackToOpenGL(QStringLiteral("Failed to create Vulkan device"));
         } else {
@@ -5692,6 +5813,7 @@ renderer_backend_ready:
 
 
     picture_detail.storeRelaxed(settings->GetPictureDetail());
+    rtx_quality.storeRelaxed(settings->GetRtxVideoQuality());
     switch (settings->GetPlaceboPreset()) {
     case PlaceboPreset::Fast:
         setVideoPreset(VideoPreset::Fast);
@@ -8036,9 +8158,22 @@ void QmlMainWindow::render()
         target_frame.overlays = comparisonOverlays;
         target_frame.num_overlays = comparisonCount;
     }
-    if (!(bypass_frame_queue
+    bool enhanced = false;
+#ifdef CHIAKI_RTX_VIDEO
+    pl_frame enhanced_frame{};
+    if (hint_frame && renderRtxVideo(hint_frame, target_frame, frame_mix.signatures[current_frame_index],
+            bypass_frame_queue ? std::numeric_limits<uint64_t>::max() : frame_mix_resets, enhanced_frame)) {
+        // VSR already enlarged and sharpened the picture, so it is drawn 1:1 without mixing or shaders.
+        struct pl_render_params enhanced_params = params;
+        enhanced_params.frame_mixer = nullptr;
+        enhanced_params.hooks = nullptr;
+        enhanced_params.num_hooks = 0;
+        enhanced = pl_render_image(placebo_renderer, &enhanced_frame, &target_frame, &enhanced_params);
+    }
+#endif
+    if (!(enhanced || (bypass_frame_queue
         ? pl_render_image(placebo_renderer, &direct_render_frame, &target_frame, &params)
-        : pl_render_image_mix(placebo_renderer, &frame_mix, &target_frame, &params)))
+        : pl_render_image_mix(placebo_renderer, &frame_mix, &target_frame, &params))))
     {
         qCWarning(chiakiGui) << "Failed to render Placebo frame!";
         close_started_frame(false);
@@ -8065,7 +8200,11 @@ void QmlMainWindow::render()
                 const bool up = sx > 1 || sy > 1;
                 const auto *filter = up ? params.upscaler : params.downscaler;
                 QString name;
-                if (fsrcnnx_hook && fsrcnnx_hook == fsr_hook) name = QStringLiteral("FSR");
+                if (enhanced) {
+                    const QStringList qualities = {tr("Off"), tr("Low"), tr("Medium"), tr("High"), tr("Ultra")};
+                    name = tr("RTX Video %1").arg(qualities.value(rtx_quality.loadRelaxed()));
+                }
+                else if (fsrcnnx_hook && fsrcnnx_hook == fsr_hook) name = QStringLiteral("FSR");
                 else if (fsrcnnx_hook == fsrcnnx_hook_8 && fsrcnnx_hook) name = QStringLiteral("FSRCNNX 8");
                 else if (fsrcnnx_hook && fsrcnnx_hook == artcnn_hook) name = QStringLiteral("ArtCNN");
                 else if (fsrcnnx_hook) name = QStringLiteral("FSRCNNX 16");
