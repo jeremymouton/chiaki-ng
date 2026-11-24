@@ -3261,6 +3261,12 @@ void QmlMainWindow::setSettings(Settings *new_settings)
 
 void QmlMainWindow::showLauncherWindow()
 {
+    // Steam Deck game mode letterboxes a 16:9 window on its 16:10 screen.
+    if (qEnvironmentVariable("XDG_CURRENT_DESKTOP") == "gamescope") {
+        resize(screen()->size());
+        fullscreenTime();
+        return;
+    }
     const QRect previous = settings->GetGeometry();
     QScreen *display = previous.isValid() ? QGuiApplication::screenAt(previous.center()) : nullptr;
     if (!display) display = screen();
