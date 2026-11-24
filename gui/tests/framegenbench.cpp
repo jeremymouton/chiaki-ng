@@ -178,6 +178,18 @@ int main(int argc, char** argv)
             stampHud(image.get());
         return image && tenBit ? deepen(image, pq) : image;
     };
+    if (budgeted) {
+        // The app compiles its kernels on small blank frames before a stream starts.
+        auto blank = ownVideoFrame(av_frame_alloc());
+        blank->format = tenBit ? AV_PIX_FMT_P010LE : AV_PIX_FMT_NV12;
+        blank->width = 128;
+        blank->height = 72;
+        av_frame_get_buffer(blank.get(), 64);
+        for (int i = 0; i < 2; ++i)
+            memset(blank->data[i], 0, size_t(blank->linesize[i]) * (i ? 36 : 72));
+        for (int i = 0; i < 2; ++i)
+            engine.interpolate(blank, blank, steps, FrameGenerationMethod::Motion);
+    }
     VideoFrameRef previous = read(stream);
     for (VideoFrameRef current = read(stream), middle = read(truth); current && middle;
          previous = current, current = read(stream), middle = read(truth), ++pairs) {

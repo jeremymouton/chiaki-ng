@@ -642,7 +642,7 @@ struct VulkanFrames::Impl {
         const char* name;
         std::shared_ptr<RifeFrames> rife;
         bool unavailable = false;
-        int runs = 0;
+        int runs = 0, width = 0, height = 0;
         double frameSeconds = 0;
         std::array<int, 9> overruns {};
         std::array<std::chrono::steady_clock::time_point, 9> retryAfter {};
@@ -873,6 +873,11 @@ std::vector<VideoFrameRef> VulkanFrames::Impl::rife(const VideoFrameRef& previou
             continue;
         }
         interpolator = model.name;
+        if (model.width != current->width || model.height != current->height) {
+            model.width = current->width;
+            model.height = current->height;
+            model.runs = 0;
+        }
         std::vector<VideoFrameRef> frames;
         if (!model.rife->interpolate(previous, current, multiplier, frames, ready)) {
             qWarning() << model.name << "interpolation failed";

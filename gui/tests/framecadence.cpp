@@ -58,6 +58,7 @@ struct Arrival {
     int lateMs = 0;
     int lost = 0;
     bool missing = false;
+    int noise = 0;
 };
 
 // Submits 60 transport frames at their real 60 Hz times, as the decoder would.
@@ -84,7 +85,7 @@ Counts play(int fps, const std::function<Arrival(int)>& at)
         const double pts = i / 60.0;
         while (clock.nsecsElapsed() < qint64(pts * 1e9) + arrival.lateMs * 1000000LL)
             QCoreApplication::processEvents(QEventLoop::AllEvents, 1);
-        scheduler.submit({ picture(arrival.pan), pts, 1 / 60.0, false }, arrival.lost, 0);
+        scheduler.submit({ picture(arrival.pan, arrival.noise), pts, 1 / 60.0, false }, arrival.lost, 0);
     }
     while (clock.nsecsElapsed() < 1300000000LL)
         QCoreApplication::processEvents(QEventLoop::AllEvents, 1);
@@ -154,10 +155,11 @@ int main(int argc, char** argv)
         // Only the pair ending at the damaged picture goes without generated frames: one 33 ms hold.
         & expectSmooth("lost frame in a 30 fps game at 60",
             play(60, [&](int i) { return Arrival { thirty(i), 0, i == 30, i == 29 }; }), 24, 40)
-        // Two generated frames bridge the 67 ms gap. The first is due before the next picture arrives,
-        // so it follows the last one shown by about 29 ms instead of 22.
-        & expect("skipped game frame at 90", play(90, [&](int i) { return steady(skipped(i)); }), 29, 29, 50, 58)
+        // The held picture is shown again, as the game showed it, and generation carries on.
         & expectSmooth("skipped game frame at 90", play(90, [&](int i) { return steady(skipped(i)); }), 50, 35)
+        // Game frames that differ only slightly, like a near-still scene, are all shown.
+        & expect("near-still 30 fps game at 60",
+            play(60, [](int i) { return Arrival { 0, 0, 0, false, (i / 2) % 2 ? 8 : 0 }; }), 29, 30, 0, 29)
         // The late frame holds the picture for its lateness plus the look-ahead, once.
         & expectSmooth("frame 50 ms late at 60",
             play(60, [&](int i) { return Arrival { thirty(i), i >= 30 && i <= 32 ? 50 - (i - 30) * 17 : 0 }; }), 24, 75);

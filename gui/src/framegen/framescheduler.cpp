@@ -200,14 +200,14 @@ void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
     else
         originUs += std::max(arrivalError / 16, qint64(-500));
 
-    // A 30 fps game that skips a frame sends one picture four times in its 60 Hz stream. Dropping
-    // all its repeats lets the next pair bridge the gap; longer runs show the picture again.
+    // Only the second copy of a 30 fps game's frame is dropped: slow real motion can pass for a repeat,
+    // and dropping longer runs would show it at a fraction of the game's rate.
     const bool damaged = frame.recovered || lost;
-    if (!damaged && delta < .075 && repeatsFrame(previous.get(), current.get()))
+    if (!damaged && delta < .025 && repeatsFrame(previous.get(), current.get()))
         return;
     const qint64 due = originUs + offset + presentationDelayUs();
     // Nothing is generated towards a damaged picture or across a long gap. A shorter gap, such as
-    // a skipped game frame, gets the work of one 30 fps interval, with each image held longer.
+    // lost frames, gets the work of one 30 fps interval, with each image held longer.
     const int steps = damaged || delta > .1 ? 1 : std::min(outputSteps(delta, fps), outputSteps(1 / 30.0, fps));
     queue({ current, frame.pts, due, true, lost });
     if (steps > 1) {
@@ -237,7 +237,8 @@ void FrameScheduler::startWaiting()
 void FrameScheduler::generate(Pair pair)
 {
     busy = true;
-    const double budget = frameBudget(pair.delta, pair.steps, presentationDelayUs() / 1.e6);
+    // A bridged gap starts late whatever the interpolator, so speed is judged as for a normal pair.
+    const double budget = frameBudget(std::min(pair.delta, 1 / 30.0), pair.steps, presentationDelayUs() / 1.e6);
     worker.start([this, pair = std::move(pair), gen = generation, method = method, budget] {
         const auto enqueue = [this, pair](int step, const VideoFrameRef& image) {
             if (image == pair.first || image == pair.current)
