@@ -5,6 +5,7 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QScopeGuard>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -18,21 +19,31 @@
 DEFINE_LAYER_CREATOR(Warp)
 
 namespace {
-// RIFE v4.6 pads its input to multiples of 32.
+// RIFE v4 pads its input to multiples of 32.
 constexpr int padding = 32;
 
-// BT.709 limited range, the PS5 stream's matrix. Chroma is taken from the nearest sample:
-// the network only needs plausible colour, and the output chroma is recomputed from its RGB.
-const char nv12ToRgb[] = R"(#version 450
+// Limited-range Y'CbCr in 8-bit NV12 or 10-bit P010 words. The network works on the stream's
+// non-linear R'G'B', so PQ and HLG pictures keep their transfer through the round trip.
+// Chroma is taken from the nearest sample: the network only needs plausible colour, and the
+// output chroma is recomputed from its RGB.
+const char samples[] = R"(
+uint part(uint word, int j) { return p.deep != 0 ? (word >> (16 * j + 6)) & 1023u : (word >> (8 * j)) & 255u; }
+uint pack(uint value, int j) { return p.deep != 0 ? value << (16 * j + 6) : value << (8 * j); }
+int perWord() { return p.deep != 0 ? 2 : 4; }
+float levels() { return p.deep != 0 ? 4.0 : 1.0; }
+)";
+
+const char nv12ToRgbHead[] = R"(#version 450
 #if NCNN_fp16_storage
 #extension GL_EXT_shader_16bit_storage: require
 #endif
 layout (binding = 0) readonly buffer luma_blob { uint luma[]; };
 layout (binding = 1) readonly buffer chroma_blob { uint chroma[]; };
 layout (binding = 2) writeonly buffer top_blob { sfp top_blob_data[]; };
-layout (push_constant) uniform parameter { int w; int h; int outw; int outh; int outcstep; } p;
-uint lumaAt(int i) { return (luma[i >> 2] >> ((i & 3) * 8)) & 255u; }
-uint chromaAt(int i) { return (chroma[i >> 2] >> ((i & 3) * 8)) & 255u; }
+layout (push_constant) uniform parameter { int w; int h; int outw; int outh; int outcstep; int deep; float kr; float kb; } p;
+)";
+const char nv12ToRgbBody[] = R"(
+uint at(int i, bool c) { int n = perWord(); return part(c ? chroma[i / n] : luma[i / n], i % n); }
 void main()
 {
     int gx = int(gl_GlobalInvocationID.x);
@@ -41,11 +52,13 @@ void main()
         return;
     vec3 rgb = vec3(0.0);
     if (gx < p.w && gy < p.h) {
-        float y = (float(lumaAt(gy * p.w + gx)) - 16.0) / 219.0;
+        float s = levels();
+        float y = (float(at(gy * p.w + gx, false)) - 16.0 * s) / (219.0 * s);
         int c = (gy / 2) * p.w + (gx / 2) * 2;
-        float u = (float(chromaAt(c)) - 128.0) / 224.0;
-        float v = (float(chromaAt(c + 1)) - 128.0) / 224.0;
-        rgb = clamp(vec3(y + 1.5748 * v, y - 0.1873 * u - 0.4681 * v, y + 1.8556 * u), 0.0, 1.0);
+        float u = (float(at(c, true)) - 128.0 * s) / (224.0 * s);
+        float v = (float(at(c + 1, true)) - 128.0 * s) / (224.0 * s);
+        float r = y + 2.0 * (1.0 - p.kr) * v, b = y + 2.0 * (1.0 - p.kb) * u;
+        rgb = clamp(vec3(r, (y - p.kr * r - p.kb * b) / (1.0 - p.kr - p.kb), b), 0.0, 1.0);
     }
     int o = gy * p.outw + gx;
     top_blob_data[o] = sfp(rgb.r);
@@ -56,7 +69,7 @@ void main()
 
 // Pixels that match in both source frames keep the source value, so HUD text and other
 // static overlays stay sharp while the scene behind them moves.
-const char rgbToLuma[] = R"(#version 450
+const char rgbToLumaHead[] = R"(#version 450
 #if NCNN_fp16_storage
 #extension GL_EXT_shader_16bit_storage: require
 #endif
@@ -64,15 +77,17 @@ layout (binding = 0) readonly buffer rgb_blob { sfp rgb[]; };
 layout (binding = 1) readonly buffer luma_a { uint lumaA[]; };
 layout (binding = 2) readonly buffer luma_b { uint lumaB[]; };
 layout (binding = 3) writeonly buffer luma_out { uint lumaOut[]; };
-layout (push_constant) uniform parameter { int w; int h; int rgbw; int rgbcstep; } p;
-uint byteA(int i) { return (lumaA[i >> 2] >> ((i & 3) * 8)) & 255u; }
-uint byteB(int i) { return (lumaB[i >> 2] >> ((i & 3) * 8)) & 255u; }
+layout (push_constant) uniform parameter { int w; int h; int rgbw; int rgbcstep; int deep; float kr; float kb; } p;
+)";
+const char rgbToLumaBody[] = R"(
+uint sampleA(int i) { return part(lumaA[i / perWord()], i % perWord()); }
+uint sampleB(int i) { return part(lumaB[i / perWord()], i % perWord()); }
 bool still(int x, int y)
 {
     for (int dy = -1; dy <= 1; ++dy)
         for (int dx = -1; dx <= 1; ++dx) {
             int i = clamp(y + dy, 0, p.h - 1) * p.w + clamp(x + dx, 0, p.w - 1);
-            if (abs(int(byteA(i)) - int(byteB(i))) > 2)
+            if (abs(int(sampleA(i)) - int(sampleB(i))) > int(2.0 * levels()))
                 return false;
         }
     return true;
@@ -81,26 +96,28 @@ void main()
 {
     int gx = int(gl_GlobalInvocationID.x);
     int gy = int(gl_GlobalInvocationID.y);
-    if (gx * 4 >= p.w || gy >= p.h)
+    int n = perWord();
+    if (gx * n >= p.w || gy >= p.h)
         return;
+    float s = levels();
     uint word = 0u;
-    for (int k = 0; k < 4; ++k) {
-        int x = gx * 4 + k;
+    for (int k = 0; k < n; ++k) {
+        int x = gx * n + k;
         uint value;
         if (still(x, gy)) {
-            value = byteA(gy * p.w + x);
+            value = sampleA(gy * p.w + x);
         } else {
             int o = gy * p.rgbw + x;
-            float y = 0.2126 * float(rgb[o]) + 0.7152 * float(rgb[p.rgbcstep + o]) + 0.0722 * float(rgb[2 * p.rgbcstep + o]);
-            value = uint(clamp(round(16.0 + 219.0 * y), 0.0, 255.0));
+            float y = p.kr * float(rgb[o]) + (1.0 - p.kr - p.kb) * float(rgb[p.rgbcstep + o]) + p.kb * float(rgb[2 * p.rgbcstep + o]);
+            value = uint(clamp(round(s * (16.0 + 219.0 * y)), 0.0, 255.0 * s));
         }
-        word |= value << (8 * k);
+        word |= pack(value, k);
     }
-    lumaOut[(gy * p.w + gx * 4) >> 2] = word;
+    lumaOut[gy * (p.w / n) + gx] = word;
 }
 )";
 
-const char rgbToChroma[] = R"(#version 450
+const char rgbToChromaHead[] = R"(#version 450
 #if NCNN_fp16_storage
 #extension GL_EXT_shader_16bit_storage: require
 #endif
@@ -110,33 +127,36 @@ layout (binding = 2) readonly buffer luma_b { uint lumaB[]; };
 layout (binding = 3) readonly buffer chroma_a { uint chromaA[]; };
 layout (binding = 4) readonly buffer chroma_b { uint chromaB[]; };
 layout (binding = 5) writeonly buffer chroma_out { uint chromaOut[]; };
-layout (push_constant) uniform parameter { int w; int h; int rgbw; int rgbcstep; } p;
-uint byteOf(uint word, int i) { return (word >> ((i & 3) * 8)) & 255u; }
+layout (push_constant) uniform parameter { int w; int h; int rgbw; int rgbcstep; int deep; float kr; float kb; } p;
+)";
+const char rgbToChromaBody[] = R"(
 bool stillLuma(int x, int y)
 {
-    int i = y * p.w + x;
-    return abs(int(byteOf(lumaA[i >> 2], i)) - int(byteOf(lumaB[i >> 2], i))) <= 2;
+    int i = y * p.w + x, n = perWord();
+    return abs(int(part(lumaA[i / n], i % n)) - int(part(lumaB[i / n], i % n))) <= int(2.0 * levels());
 }
 void main()
 {
-    // One word holds U and V for two horizontally adjacent chroma samples.
+    // One word holds U and V for two horizontally adjacent 8-bit chroma samples, or one 10-bit sample.
     int gx = int(gl_GlobalInvocationID.x);
     int gy = int(gl_GlobalInvocationID.y);
-    int cw = p.w / 2, ch = p.h / 2;
-    if (gx * 2 >= cw || gy >= ch)
+    int n = perWord(), pairs = n / 2, words = p.w / n;
+    if (gx >= words || gy >= p.h / 2)
         return;
-    int index = (gy * p.w + gx * 4) >> 2;
+    int index = gy * words + gx;
     uint sourceA = chromaA[index], sourceB = chromaB[index];
+    float s = levels();
+    int tolerance = int(2.0 * s);
     uint word = 0u;
-    for (int s = 0; s < 2; ++s) {
-        int x = (gx * 2 + s) * 2, y = gy * 2;
+    for (int q = 0; q < pairs; ++q) {
+        int x = (gx * pairs + q) * 2, y = gy * 2;
         bool keep = stillLuma(x, y) && stillLuma(x + 1, y) && stillLuma(x, y + 1) && stillLuma(x + 1, y + 1)
-            && abs(int(byteOf(sourceA, 2 * s)) - int(byteOf(sourceB, 2 * s))) <= 2
-            && abs(int(byteOf(sourceA, 2 * s + 1)) - int(byteOf(sourceB, 2 * s + 1))) <= 2;
+            && abs(int(part(sourceA, 2 * q)) - int(part(sourceB, 2 * q))) <= tolerance
+            && abs(int(part(sourceA, 2 * q + 1)) - int(part(sourceB, 2 * q + 1))) <= tolerance;
         uint u, v;
         if (keep) {
-            u = byteOf(sourceA, 2 * s);
-            v = byteOf(sourceA, 2 * s + 1);
+            u = part(sourceA, 2 * q);
+            v = part(sourceA, 2 * q + 1);
         } else {
             vec3 sum = vec3(0.0);
             for (int dy = 0; dy < 2; ++dy)
@@ -145,28 +165,42 @@ void main()
                     sum += vec3(float(rgb[o]), float(rgb[p.rgbcstep + o]), float(rgb[2 * p.rgbcstep + o]));
                 }
             vec3 c = sum * 0.25;
-            float luma = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
-            u = uint(clamp(round(128.0 + 224.0 * (c.b - luma) / 1.8556), 0.0, 255.0));
-            v = uint(clamp(round(128.0 + 224.0 * (c.r - luma) / 1.5748), 0.0, 255.0));
+            float luma = p.kr * c.r + (1.0 - p.kr - p.kb) * c.g + p.kb * c.b;
+            u = uint(clamp(round(s * (128.0 + 224.0 * (c.b - luma) / (2.0 * (1.0 - p.kb)))), 0.0, 255.0 * s));
+            v = uint(clamp(round(s * (128.0 + 224.0 * (c.r - luma) / (2.0 * (1.0 - p.kr)))), 0.0, 255.0 * s));
         }
-        word |= (u << (16 * s)) | (v << (16 * s + 8));
+        word |= pack(u, 2 * q) | pack(v, 2 * q + 1);
     }
     chromaOut[index] = word;
 }
 )";
 
-std::string modelDirectory()
+bool deep(const AVFrame* f) { return f->format == AV_PIX_FMT_P010LE; }
+
+// Kr and Kb of the frame's matrix.
+std::pair<float, float> coefficients(const AVFrame* f)
+{
+    if (f->colorspace == AVCOL_SPC_BT2020_NCL)
+        return { 0.2627f, 0.0593f };
+    return { 0.2126f, 0.0722f };
+}
+
+// CHIAKI_RIFE_MODEL puts one model directory in place of every bundled one, for measurements.
+std::string modelDirectory(const std::string& model)
 {
     const auto overridden = qEnvironmentVariable("CHIAKI_RIFE_MODEL");
     if (!overridden.isEmpty())
         return overridden.toStdString();
     if (!QCoreApplication::instance())
         return {};
-    return QCoreApplication::applicationDirPath().toStdString() + "/rife-v4.6";
+    return QCoreApplication::applicationDirPath().toStdString() + "/rife/" + model;
 }
 
-ncnn::Mat packedPlane(const uint8_t* data, int linesize, int width, int height)
+// The plane itself when its rows are contiguous, which saves a copy of every frame.
+ncnn::Mat packedPlane(uint8_t* data, int linesize, int width, int height)
 {
+    if (linesize == width)
+        return ncnn::Mat(width, height, data, (size_t)1u);
     ncnn::Mat plane(width, height, (size_t)1u, 1);
     if (plane.empty())
         return plane;
@@ -175,23 +209,26 @@ ncnn::Mat packedPlane(const uint8_t* data, int linesize, int width, int height)
     return plane;
 }
 
+int luma8(const AVFrame* f, int x, int y)
+{
+    const uint8_t* row = f->data[0] + y * f->linesize[0];
+    return deep(f) ? reinterpret_cast<const uint16_t*>(row)[x] >> 8 : row[x];
+}
+
 // A scene cut has no in-between: interpolating across it smears two shots together.
 bool sceneCut(const AVFrame* a, const AVFrame* b)
 {
     long total = 0, count = 0;
-    for (int y = 4; y < a->height; y += 16) {
-        const uint8_t* p = a->data[0] + y * a->linesize[0];
-        const uint8_t* q = b->data[0] + y * b->linesize[0];
+    for (int y = 4; y < a->height; y += 16)
         for (int x = 4; x < a->width; x += 16, ++count)
-            total += std::abs(int(p[x]) - q[x]);
-    }
+            total += std::abs(luma8(a, x, y) - luma8(b, x, y));
     return count && total > 40 * count;
 }
 
 struct RifeRuntime {
     // Model initialization can release a partially constructed owner on failure.
     std::recursive_mutex mutex;
-    std::weak_ptr<RifeFrames> shared;
+    std::map<std::string, std::weak_ptr<RifeFrames>> shared;
     int owners = 0;
 };
 
@@ -218,6 +255,8 @@ struct RifeFrames::Impl {
     Uploaded cached;
     std::map<int, ncnn::VkMat> timesteps;
     std::mutex lock;
+    bool profiling = false;
+    Timing timing;
 
     ncnn::Option options() const
     {
@@ -226,6 +265,12 @@ struct RifeFrames::Impl {
         opt.workspace_vkallocator = blobs;
         opt.staging_vkallocator = staging;
         return opt;
+    }
+
+    ncnn::Pipeline* pipeline(const char* head, const char* body, int lx, int ly, int lz)
+    {
+        const std::string source = std::string(head) + samples + body;
+        return pipeline(source.data(), source.size(), lx, ly, lz);
     }
 
     ncnn::Pipeline* pipeline(const char* source, size_t size, int lx, int ly, int lz)
@@ -256,8 +301,9 @@ struct RifeFrames::Impl {
         const AVFrame* f = image.get();
         const auto opt = options();
         const int wp = (f->width + padding - 1) / padding * padding, hp = (f->height + padding - 1) / padding * padding;
-        const auto luma = packedPlane(f->data[0], f->linesize[0], f->width, f->height);
-        const auto chroma = packedPlane(f->data[1], f->linesize[1], f->width, f->height / 2);
+        const int rowBytes = f->width * (deep(f) ? 2 : 1);
+        const auto luma = packedPlane(f->data[0], f->linesize[0], rowBytes, f->height);
+        const auto chroma = packedPlane(f->data[1], f->linesize[1], rowBytes, f->height / 2);
         if (luma.empty() || chroma.empty())
             return false;
         u.frame = image;
@@ -266,12 +312,16 @@ struct RifeFrames::Impl {
         u.rgb.create(wp, hp, 3, opt.use_fp16_storage ? 2u : 4u, 1, blobs);
         if (u.luma.empty() || u.chroma.empty() || u.rgb.empty())
             return false;
-        std::vector<ncnn::vk_constant_type> constants(5);
+        const auto [kr, kb] = coefficients(f);
+        std::vector<ncnn::vk_constant_type> constants(8);
         constants[0].i = f->width;
         constants[1].i = f->height;
         constants[2].i = u.rgb.w;
         constants[3].i = u.rgb.h;
         constants[4].i = int(u.rgb.cstep);
+        constants[5].i = deep(f);
+        constants[6].f = kr;
+        constants[7].f = kb;
         cmd.record_pipeline(toRgb, { u.luma, u.chroma, u.rgb }, constants, dispatch(wp, hp, 1));
         return true;
     }
@@ -292,16 +342,16 @@ struct RifeFrames::Impl {
     }
 };
 
-std::shared_ptr<RifeFrames> RifeFrames::shared()
+std::shared_ptr<RifeFrames> RifeFrames::shared(const std::string& model)
 {
     // Keep the GPU resources owned by the active frame engines. ncnn's Vulkan
     // loader may already be shutting down when process-wide statics are destroyed.
     auto& gpu = runtime();
     const std::lock_guard guard(gpu.mutex);
-    if (auto existing = gpu.shared.lock())
+    if (auto existing = gpu.shared[model].lock())
         return existing;
 
-    const std::string dir = modelDirectory();
+    const std::string dir = modelDirectory(model);
     if (dir.empty() || (!gpu.owners && ncnn::create_gpu_instance() != 0))
         return {};
     std::shared_ptr<RifeFrames> candidate(new RifeFrames);
@@ -316,6 +366,8 @@ std::shared_ptr<RifeFrames> RifeFrames::shared()
     opt.use_vulkan_compute = true;
     opt.use_fp16_packed = true;
     opt.use_fp16_storage = true;
+    // fp16 storage already runs the convolutions on cooperative matrices. On the RTX 5070, fp16
+    // arithmetic was no faster on top of that and cost 0.37 dB on park_joy.
     opt.use_fp16_arithmetic = false;
     opt.use_int8_storage = false;
     d.flownet.opt = opt;
@@ -328,14 +380,14 @@ std::shared_ptr<RifeFrames> RifeFrames::shared()
     d.staging = d.device->acquire_staging_allocator();
     if (!d.blobs || !d.staging)
         return {};
-    d.toRgb = d.pipeline(nv12ToRgb, sizeof(nv12ToRgb) - 1, 8, 8, 1);
-    d.toLuma = d.pipeline(rgbToLuma, sizeof(rgbToLuma) - 1, 8, 8, 1);
-    d.toChroma = d.pipeline(rgbToChroma, sizeof(rgbToChroma) - 1, 8, 8, 1);
+    d.toRgb = d.pipeline(nv12ToRgbHead, nv12ToRgbBody, 8, 8, 1);
+    d.toLuma = d.pipeline(rgbToLumaHead, rgbToLumaBody, 8, 8, 1);
+    d.toChroma = d.pipeline(rgbToChromaHead, rgbToChromaBody, 8, 8, 1);
     d.timestep = d.pipeline(rife_v4_timestep_comp_data, sizeof(rife_v4_timestep_comp_data), 8, 8, 1);
     if (!d.toRgb || !d.toLuma || !d.toChroma || !d.timestep)
         return {};
-    qInfo() << "RIFE v4.6 using" << d.device->info.device_name();
-    gpu.shared = candidate;
+    qInfo() << "RIFE" << model.c_str() << "using" << d.device->info.device_name();
+    gpu.shared[model] = candidate;
     return candidate;
 }
 
@@ -362,34 +414,63 @@ RifeFrames::~RifeFrames()
         ncnn::destroy_gpu_instance();
 }
 
+void RifeFrames::setProfiling(bool enabled)
+{
+    const std::lock_guard guard(d->lock);
+    d->profiling = enabled;
+    d->timing = {};
+}
+
+RifeFrames::Timing RifeFrames::timing() const
+{
+    const std::lock_guard guard(d->lock);
+    return d->timing;
+}
+
 bool RifeFrames::accepts(const AVFrame* f)
 {
-    return f && f->format == AV_PIX_FMT_NV12 && f->data[0] && f->data[1] && f->width > 0 && f->height > 0
-        && f->width % 4 == 0 && f->height % 2 == 0 && f->width <= 1920 && f->height <= 1080
-        && (f->color_range == AVCOL_RANGE_MPEG || f->color_range == AVCOL_RANGE_UNSPECIFIED)
-        && (f->colorspace == AVCOL_SPC_BT709 || f->colorspace == AVCOL_SPC_UNSPECIFIED)
-        && f->color_trc != AVCOL_TRC_SMPTE2084 && f->color_trc != AVCOL_TRC_ARIB_STD_B67;
+    return f && (f->format == AV_PIX_FMT_NV12 || f->format == AV_PIX_FMT_P010LE) && f->data[0] && f->data[1]
+        && f->width > 0 && f->height > 0 && f->width % 4 == 0 && f->height % 2 == 0 && f->width <= 1920
+        && f->height <= 1080 && (f->color_range == AVCOL_RANGE_MPEG || f->color_range == AVCOL_RANGE_UNSPECIFIED)
+        && (f->colorspace == AVCOL_SPC_BT709 || f->colorspace == AVCOL_SPC_UNSPECIFIED
+            || f->colorspace == AVCOL_SPC_BT2020_NCL);
 }
 
 bool RifeFrames::interpolate(const VideoFrameRef& a, const VideoFrameRef& b, int multiplier,
                             std::vector<VideoFrameRef>& out, const GeneratedFrameReady& ready)
 {
     out.clear();
-    if (!accepts(a.get()) || !accepts(b.get()) || a->width != b->width || a->height != b->height || multiplier < 2)
+    if (!accepts(a.get()) || !accepts(b.get()) || a->width != b->width || a->height != b->height
+        || a->format != b->format || a->colorspace != b->colorspace || multiplier < 2)
         return false;
     if (sceneCut(a.get(), b.get())) {
         for (int k = 1; k < multiplier; ++k)
             out.push_back(2 * k < multiplier ? a : b);
         return true;
     }
-    const int w = a->width, h = a->height;
+    const int w = a->width, h = a->height, rowBytes = w * (deep(b.get()) ? 2 : 1), perWord = deep(b.get()) ? 2 : 4;
+    const auto [kr, kb] = coefficients(b.get());
     const std::lock_guard guard(d->lock);
     auto discardUnsubmitted = qScopeGuard([this] { d->timesteps.clear(); });
     const auto opt = d->options();
     Impl::Uploaded first;
     Impl::Uploaded second;
+    auto mark = std::chrono::steady_clock::now();
+    const auto lap = [&](double& total) {
+        const auto now = std::chrono::steady_clock::now();
+        total += std::chrono::duration<double, std::milli>(now - mark).count();
+        mark = now;
+    };
     for (int k = 1; k < multiplier; ++k) {
         ncnn::VkCompute cmd(d->device);
+        const auto stage = [&](double& total) {
+            if (!d->profiling)
+                return true;
+            if (cmd.submit_and_wait() != 0 || cmd.reset() != 0)
+                return false;
+            lap(total);
+            return true;
+        };
         if (k == 1) {
             if (d->cached.frame == a)
                 first = d->cached;
@@ -398,6 +479,8 @@ bool RifeFrames::interpolate(const VideoFrameRef& a, const VideoFrameRef& b, int
             if (!d->upload(b, second, cmd))
                 return false;
         }
+        if (!stage(d->timing.upload))
+            return false;
         ncnn::Extractor ex = d->flownet.create_extractor();
         ex.set_blob_vkallocator(d->blobs);
         ex.set_workspace_vkallocator(d->blobs);
@@ -406,42 +489,55 @@ bool RifeFrames::interpolate(const VideoFrameRef& a, const VideoFrameRef& b, int
         ex.input("in1", second.rgb);
         ex.input("in2", d->phase(k, multiplier, first.rgb.w, first.rgb.h, cmd));
         ncnn::VkMat rgb;
-        if (ex.extract("out0", rgb, cmd) != 0 || rgb.elempack != 1)
+        if (ex.extract("out0", rgb, cmd) != 0 || rgb.elempack != 1 || !stage(d->timing.inference))
             return false;
         ncnn::VkMat lumaOut, chromaOut;
-        lumaOut.create(w, h, (size_t)1u, 1, d->blobs);
-        chromaOut.create(w, h / 2, (size_t)1u, 1, d->blobs);
+        lumaOut.create(rowBytes, h, (size_t)1u, 1, d->blobs);
+        chromaOut.create(rowBytes, h / 2, (size_t)1u, 1, d->blobs);
         if (lumaOut.empty() || chromaOut.empty())
             return false;
-        std::vector<ncnn::vk_constant_type> constants(4);
+        std::vector<ncnn::vk_constant_type> constants(7);
         constants[0].i = w;
         constants[1].i = h;
         constants[2].i = rgb.w;
         constants[3].i = int(rgb.cstep);
-        cmd.record_pipeline(d->toLuma, { rgb, first.luma, second.luma, lumaOut }, constants, Impl::dispatch(w / 4, h, 1));
+        constants[4].i = deep(b.get());
+        constants[5].f = kr;
+        constants[6].f = kb;
+        cmd.record_pipeline(d->toLuma, { rgb, first.luma, second.luma, lumaOut }, constants, Impl::dispatch(w / perWord, h, 1));
         cmd.record_pipeline(d->toChroma, { rgb, first.luma, second.luma, first.chroma, second.chroma, chromaOut }, constants,
-            Impl::dispatch(w / 4, h / 2, 1));
-        ncnn::Mat luma, chroma;
-        cmd.record_clone(lumaOut, luma, opt);
-        cmd.record_clone(chromaOut, chroma, opt);
-        if (cmd.submit_and_wait() != 0 || luma.empty() || chroma.empty())
-            return false;
+            Impl::dispatch(w / perWord, h / 2, 1));
         auto frame = ownVideoFrame(av_frame_alloc());
         if (!frame || av_frame_copy_props(frame.get(), b.get()) < 0)
             return false;
-        frame->format = AV_PIX_FMT_NV12;
+        frame->format = b->format;
         frame->width = w;
         frame->height = h;
         if (av_frame_get_buffer(frame.get(), 64) < 0)
             return false;
-        for (int y = 0; y < h; ++y)
-            std::memcpy(frame->data[0] + y * frame->linesize[0], static_cast<const uint8_t*>(luma.data) + size_t(y) * w, w);
-        for (int y = 0; y < h / 2; ++y)
-            std::memcpy(frame->data[1] + y * frame->linesize[1], static_cast<const uint8_t*>(chroma.data) + size_t(y) * w, w);
+        // The readback lands in the frame itself when its rows are contiguous.
+        ncnn::Mat luma, chroma;
+        if (frame->linesize[0] == rowBytes)
+            luma = ncnn::Mat(rowBytes, h, frame->data[0], (size_t)1u);
+        if (frame->linesize[1] == rowBytes)
+            chroma = ncnn::Mat(rowBytes, h / 2, frame->data[1], (size_t)1u);
+        cmd.record_clone(lumaOut, luma, opt);
+        cmd.record_clone(chromaOut, chroma, opt);
+        if (cmd.submit_and_wait() != 0 || luma.empty() || chroma.empty())
+            return false;
+        if (luma.data != frame->data[0])
+            for (int y = 0; y < h; ++y)
+                std::memcpy(frame->data[0] + y * frame->linesize[0], static_cast<const uint8_t*>(luma.data) + size_t(y) * rowBytes, rowBytes);
+        if (chroma.data != frame->data[1])
+            for (int y = 0; y < h / 2; ++y)
+                std::memcpy(frame->data[1] + y * frame->linesize[1], static_cast<const uint8_t*>(chroma.data) + size_t(y) * rowBytes, rowBytes);
+        if (d->profiling)
+            lap(d->timing.readback);
         if (ready && multiplier > 2)
             ready(k, frame);
         out.push_back(std::move(frame));
     }
+    d->timing.pairs += d->profiling;
     discardUnsubmitted.dismiss();
     d->cached = second;
     return true;

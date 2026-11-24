@@ -9,3 +9,8 @@ bool repeatsFrame(const AVFrame* previous, const AVFrame* current);
 
 // Output frames from one source frame to the next at the target rate, counting the newer source frame.
 int outputSteps(double sourceInterval, int fps);
+
+// Seconds each generated frame of a pair may take, in order, for all of them to be on time. Frame k of
+// steps is shown (1 - k / steps) of the interval before the newer source frame, which is shown one
+// look-ahead after it arrives; the whole pair must also finish before the next one arrives.
+double frameBudget(double sourceInterval, int steps, double lookahead);

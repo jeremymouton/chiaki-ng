@@ -1,12 +1,17 @@
 // Scores generated midpoints against real footage: chiaki-frame-generation-bench stream.y4m truth.y4m [crops]
 // stream.y4m holds the even frames of a clip as the client receives them (encoded, then decoded);
 // truth.y4m holds the odd frames in between, uncompressed.
+#include "cadence.h"
 #include "vulkanframes.h"
+#ifdef CHIAKI_RIFE
+#include "rifeframes.h"
+#endif
 #include <QCoreApplication>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -52,20 +57,78 @@ struct Y4m {
     }
 };
 
+// Luma in 8-bit levels; a P010 sample made from an 8-bit one rounds back to it exactly.
+int luma(const AVFrame* f, int x, int y)
+{
+    const uint8_t* row = f->data[0] + y * f->linesize[0];
+    if (f->format == AV_PIX_FMT_P010LE)
+        return (reinterpret_cast<const uint16_t*>(row)[x] + 128) >> 8;
+    return row[x];
+}
+
 double lumaPsnr(const AVFrame* a, const AVFrame* b)
 {
     double squared = 0;
     const int margin = 32;
     long count = 0;
-    for (int y = margin; y < a->height - margin; ++y) {
-        const uint8_t* p = a->data[0] + y * a->linesize[0];
-        const uint8_t* q = b->data[0] + y * b->linesize[0];
+    for (int y = margin; y < a->height - margin; ++y)
         for (int x = margin; x < a->width - margin; ++x, ++count) {
-            const int d = int(p[x]) - q[x];
+            const int d = luma(a, x, y) - luma(b, x, y);
             squared += d * d;
         }
-    }
     return 10 * std::log10(255.0 * 255.0 / std::max(squared / count, 1e-9));
+}
+
+// A static overlay with sharp edges, like HUD text, drawn identically on every frame.
+constexpr int hudX = 96, hudY = 96, hudW = 240, hudH = 64;
+void stampHud(AVFrame* f)
+{
+    for (int y = hudY; y < hudY + hudH; ++y)
+        for (int x = hudX; x < hudX + hudW; ++x)
+            f->data[0][y * f->linesize[0] + x] = (x / 5 + y / 7) % 3 ? 235 : 16;
+    for (int y = hudY / 2; y < (hudY + hudH) / 2; ++y)
+        for (int x = hudX / 2; x < (hudX + hudW) / 2; ++x) {
+            f->data[1][y * f->linesize[1] + 2 * x] = 90;
+            f->data[1][y * f->linesize[1] + 2 * x + 1] = 200;
+        }
+}
+
+// Overlay samples away from its edge, where the 3x3 stillness test can see the moving scene.
+long hudChanges(const AVFrame* generated, const AVFrame* source)
+{
+    long changed = 0;
+    for (int plane = 0; plane < 2; ++plane) {
+        const int sub = plane ? 2 : 1, inset = plane ? 2 : 1, bytes = generated->format == AV_PIX_FMT_P010LE ? 2 : 1;
+        for (int y = hudY / sub + inset; y < (hudY + hudH) / sub - inset; ++y)
+            changed += std::memcmp(generated->data[plane] + y * generated->linesize[plane] + (hudX + inset * sub) * bytes,
+                source->data[plane] + y * source->linesize[plane] + (hudX + inset * sub) * bytes,
+                size_t(hudW - 2 * inset * sub) * bytes) != 0;
+    }
+    return changed;
+}
+
+// The same picture as 10-bit P010, optionally tagged as a BT.2020 PQ stream.
+VideoFrameRef deepen(const VideoFrameRef& source, bool pq)
+{
+    auto image = ownVideoFrame(av_frame_alloc());
+    image->format = AV_PIX_FMT_P010LE;
+    image->width = source->width;
+    image->height = source->height;
+    av_frame_get_buffer(image.get(), 64);
+    for (int plane = 0; plane < 2; ++plane)
+        for (int y = 0; y < source->height >> plane; ++y) {
+            auto* out = reinterpret_cast<uint16_t*>(image->data[plane] + y * image->linesize[plane]);
+            const uint8_t* in = source->data[plane] + y * source->linesize[plane];
+            for (int x = 0; x < source->width; ++x)
+                out[x] = uint16_t(in[x] << 8);
+        }
+    image->color_range = AVCOL_RANGE_MPEG;
+    if (pq) {
+        image->colorspace = AVCOL_SPC_BT2020_NCL;
+        image->color_primaries = AVCOL_PRI_BT2020;
+        image->color_trc = AVCOL_TRC_SMPTE2084;
+    }
+    return image;
 }
 
 void saveCrop(const AVFrame* image, const std::string& path, int x0, int y0, int size)
@@ -84,36 +147,62 @@ int main(int argc, char** argv)
     auto arguments = app.arguments();
     const bool useNeural = arguments.removeAll(QStringLiteral("--rife")) > 0;
     const bool timingOnly = arguments.removeAll(QStringLiteral("--90")) > 0;
+    const bool profile = arguments.removeAll(QStringLiteral("--profile")) > 0;
+    const bool pq = arguments.removeAll(QStringLiteral("--pq")) > 0;
+    const bool tenBit = arguments.removeAll(QStringLiteral("--p010")) > 0 || pq;
+    const bool hud = arguments.removeAll(QStringLiteral("--hud")) > 0;
+    // Hold RIFE to the deadlines of a 30 fps game in the RIFE build, as a live stream does.
+    const bool budgeted = arguments.removeAll(QStringLiteral("--budget")) > 0;
+    std::map<std::string, int> used;
+    long hudChanged = 0;
     if (arguments.size() < 3 || (timingOnly && !useNeural) || !VulkanFrames::supported()) {
-        fprintf(stderr, "usage: %s stream.y4m truth.y4m [crop-prefix] [--rife [--90]]\n", argv[0]);
+        fprintf(stderr, "usage: %s stream.y4m truth.y4m [crop-prefix] [--rife [--90] [--profile]] [--p010 | --pq] [--hud] [--budget]\n", argv[0]);
         return 2;
     }
     Y4m stream(arguments[1].toLocal8Bit().constData()), truth(arguments[2].toLocal8Bit().constData());
     VulkanFrames engine(useNeural);
+#ifdef CHIAKI_RIFE
+    // The engine's first model, which it always uses without a frame budget.
+    const auto rife = useNeural ? RifeFrames::shared("rife-v4.15") : nullptr;
+    if (profile && rife)
+        rife->setProfiling(true);
+#endif
     const int steps = timingOnly ? 3 : 2;
     const int methods = useNeural ? 1 : 3;
     const char* names[] = { useNeural ? "RIFE" : "Local motion", "Camera pan", "Frame blend" };
     double total[4] {}, worst[4] { 99, 99, 99, 99 }, milliseconds[3] {};
     int pairs = 0;
-    VideoFrameRef previous = stream.next();
-    for (VideoFrameRef current = stream.next(), middle = truth.next(); current && middle;
-         previous = current, current = stream.next(), middle = truth.next(), ++pairs) {
+    const auto read = [&](Y4m& clip) {
+        auto image = clip.next();
+        if (image && hud)
+            stampHud(image.get());
+        return image && tenBit ? deepen(image, pq) : image;
+    };
+    VideoFrameRef previous = read(stream);
+    for (VideoFrameRef current = read(stream), middle = read(truth); current && middle;
+         previous = current, current = read(stream), middle = read(truth), ++pairs) {
         const double repeat = lumaPsnr(previous.get(), middle.get());
         total[3] += repeat;
         worst[3] = std::min(worst[3], repeat);
         for (int m = 0; m < methods; ++m) {
             const auto start = std::chrono::steady_clock::now();
-            auto generated = engine.interpolate(previous, current, steps, FrameGenerationMethod(m));
+            auto generated = engine.interpolate(previous, current, steps, FrameGenerationMethod(m),
+                budgeted ? frameBudget(1 / 30.0, steps, .045) : 0);
+            if (m == 0 && engine.interpolator())
+                ++used[engine.interpolator()];
             if (!useNeural || pairs >= 4)
                 milliseconds[m] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
             if (generated.empty()) {
                 fprintf(stderr, "%s produced no frame\n", names[m]);
                 return 1;
             }
-            if (useNeural && m == 0 && (!engine.interpolator() || std::strcmp(engine.interpolator(), "RIFE"))) {
+            if (useNeural && !budgeted && m == 0 && (!engine.interpolator() || std::strncmp(engine.interpolator(), "RIFE", 4))) {
                 fprintf(stderr, "RIFE was unavailable on this run\n");
                 return 1;
             }
+            if (hud && m == 0)
+                for (const auto& image : generated)
+                    hudChanged += hudChanges(image.get(), previous.get());
             if (timingOnly)
                 continue;
             const double score = lumaPsnr(generated[0].get(), middle.get());
@@ -132,8 +221,19 @@ int main(int argc, char** argv)
             return 1;
         printf("RIFE: %.2f ms/pair for %d generated frame(s) including upload and readback\n",
             milliseconds[0] / (pairs - 4), steps - 1);
+#ifdef CHIAKI_RIFE
+        if (profile && rife) {
+            const auto t = rife->timing();
+            printf("RIFE per pair: upload %.2f ms, inference %.2f ms, readback %.2f ms (each stage waited)\n",
+                t.upload / t.pairs, t.inference / t.pairs, t.readback / t.pairs);
+        }
+#endif
         if (!timingOnly)
             printf("%d pairs; mean %.2f dB, worst %.2f dB\n", pairs, total[0] / pairs, worst[0]);
+        if (hud)
+            printf("HUD rows changed: %ld\n", hudChanged);
+        for (const auto& [name, count] : used)
+            printf("%s: %d pairs\n", name.c_str(), count);
         fflush(stdout);
         return 0;
     }

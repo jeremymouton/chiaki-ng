@@ -87,8 +87,8 @@ void FrameScheduler::setRate(int value, FrameGenerationMethod newMethod)
 qint64 FrameScheduler::presentationDelayUs() const
 {
 #ifdef CHIAKI_RIFE
-    // A second interpolation pass at 90 fps needs a little more presentation margin.
-    if (fps >= 90 && method == FrameGenerationMethod::Motion)
+    // Lets the larger RIFE model finish a 60 fps midpoint, and the smaller one two frames at 90.
+    if (method == FrameGenerationMethod::Motion)
         return 45000;
 #endif
     return 39500;
@@ -237,7 +237,7 @@ void FrameScheduler::startWaiting()
 void FrameScheduler::generate(Pair pair)
 {
     busy = true;
-    const double budget = pair.delta * (pair.steps > 2 ? 0.96 : 0.8);
+    const double budget = frameBudget(pair.delta, pair.steps, presentationDelayUs() / 1.e6);
     worker.start([this, pair = std::move(pair), gen = generation, method = method, budget] {
         const auto enqueue = [this, pair](int step, const VideoFrameRef& image) {
             if (image == pair.first || image == pair.current)
@@ -255,10 +255,10 @@ void FrameScheduler::generate(Pair pair)
         auto images = engine.interpolate(pair.first, pair.current, pair.steps, method, budget,
             [this, gen, enqueue, &published](int step, const VideoFrameRef& image) {
                 published = step;
-                QMetaObject::invokeMethod(this, [this, gen, enqueue, step, image] {
+                QMetaObject::invokeMethod(this, [this, gen, enqueue, step, image, used = engine.interpolator()] {
                     if (gen != generation)
                         return;
-                    interpolatorName = "RIFE";
+                    interpolatorName = used;
                     enqueue(step, image);
                     deliver();
                 }, Qt::QueuedConnection);

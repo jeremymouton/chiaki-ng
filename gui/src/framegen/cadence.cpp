@@ -43,3 +43,11 @@ int outputSteps(double sourceInterval, int fps)
     // A quarter-step allowance absorbs timestamp jitter without exceeding the display rate.
     return std::clamp(int(std::floor(sourceInterval * fps + 0.25)), 1, 8);
 }
+
+double frameBudget(double sourceInterval, int steps, double lookahead)
+{
+    double budget = 0.9 * sourceInterval / (steps - 1);
+    for (int k = 1; k < steps; ++k)
+        budget = std::min(budget, (lookahead - (1 - double(k) / steps) * sourceInterval) / k);
+    return budget;
+}

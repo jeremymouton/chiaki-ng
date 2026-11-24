@@ -8,6 +8,7 @@
 #include <libplacebo/shaders/custom.h>
 #include <libplacebo/vulkan.h>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -631,12 +632,24 @@ struct VulkanFrames::Impl {
     pl_dispatch dispatch = nullptr;
     pl_tex source[2][3] {}, pyramid[2][levels - 1] {}, coarse[2] {}, coherent[2] {}, fine[2] {}, output[7][3] {};
     pl_buf decision = nullptr;
-    const char* interpolator = nullptr;
+    std::atomic<const char*> interpolator = nullptr;
     bool neural = true;
 #ifdef CHIAKI_RIFE
-    std::array<int, 9> overruns {};
-    std::array<std::chrono::steady_clock::time_point, 9> retryRifeAfter {};
-    std::shared_ptr<RifeFrames> rife;
+    // Bundled RIFE models, best picture first. Each multiplier uses the best one that delivers
+    // its frames on time.
+    struct Model {
+        const char* directory;
+        const char* name;
+        std::shared_ptr<RifeFrames> rife;
+        bool unavailable = false;
+        int runs = 0;
+        double frameSeconds = 0;
+        std::array<int, 9> overruns {};
+        std::array<std::chrono::steady_clock::time_point, 9> retryAfter {};
+    };
+    std::array<Model, 2> models { Model { "rife-v4.15", "RIFE 4.15" }, Model { "rife-v4.3", "RIFE 4.3" } };
+    std::vector<VideoFrameRef> rife(const VideoFrameRef& previous, const VideoFrameRef& current, int multiplier,
+                                    double frameBudget, const GeneratedFrameReady& ready);
 #endif
 
     ~Impl()
@@ -842,39 +855,62 @@ int VulkanFrames::displayHz(QScreen* screen, void*)
     return hz > 1 ? int(std::lround(hz)) : 60;
 }
 
-const char* VulkanFrames::interpolator() const { return d->interpolator; }
+const char* VulkanFrames::interpolator() const { return d->interpolator.load(); }
+
+#ifdef CHIAKI_RIFE
+std::vector<VideoFrameRef> VulkanFrames::Impl::rife(const VideoFrameRef& previous, const VideoFrameRef& current,
+    int multiplier, double frameBudget, const GeneratedFrameReady& ready)
+{
+    using namespace std::chrono;
+    for (auto& model : models) {
+        const auto start = steady_clock::now();
+        // A model measured far over budget would only produce another late pair.
+        if (model.unavailable || start < model.retryAfter[multiplier]
+            || (frameBudget > 0 && model.frameSeconds > 1.5 * frameBudget))
+            continue;
+        if (!model.rife && !(model.rife = RifeFrames::shared(model.directory))) {
+            model.unavailable = true;
+            continue;
+        }
+        interpolator = model.name;
+        std::vector<VideoFrameRef> frames;
+        if (!model.rife->interpolate(previous, current, multiplier, frames, ready)) {
+            qWarning() << model.name << "interpolation failed";
+            model.unavailable = true;
+            continue;
+        }
+        // The first runs at a new size allocate GPU memory and say nothing about speed.
+        if (++model.runs <= 2 || frames.front() == previous || frames.front() == current)
+            return frames;
+        const double perFrame = duration<double>(steady_clock::now() - start).count() / (multiplier - 1);
+        model.frameSeconds = model.frameSeconds ? 0.75 * model.frameSeconds + 0.25 * perFrame : perFrame;
+        auto& overruns = model.overruns[multiplier];
+        overruns = frameBudget > 0 && perFrame > frameBudget ? overruns + 1 : 0;
+        if (overruns >= 3 || (frameBudget > 0 && perFrame > 1.25 * frameBudget)) {
+            overruns = 0;
+            model.retryAfter[multiplier] = steady_clock::now() + seconds(30);
+            qWarning() << model.name << "needs" << perFrame * 1000 << "ms per frame at" << multiplier
+                       << "times source cadence; switching to a faster interpolator";
+        }
+        return frames;
+    }
+    return {};
+}
+#endif
 
 std::vector<VideoFrameRef> VulkanFrames::interpolate(const VideoFrameRef& previous, const VideoFrameRef& current,
-    int multiplier, FrameGenerationMethod method, double budgetSeconds, const GeneratedFrameReady& ready)
+    int multiplier, FrameGenerationMethod method, double frameBudget, const GeneratedFrameReady& ready)
 {
     d->interpolator = method == FrameGenerationMethod::Motion ? "block matching" : nullptr;
 #ifdef CHIAKI_RIFE
     if (method == FrameGenerationMethod::Motion && d->neural && multiplier >= 2 && multiplier <= 8
-        && std::chrono::steady_clock::now() >= d->retryRifeAfter[multiplier]
         && RifeFrames::accepts(previous.get()) && RifeFrames::accepts(current.get())
-        && previous->width == current->width && previous->height == current->height) {
-        if (!d->rife)
-            d->rife = RifeFrames::shared();
-        if (d->rife) {
-            const auto start = std::chrono::steady_clock::now();
-            std::vector<VideoFrameRef> frames;
-            if (d->rife->interpolate(previous, current, multiplier, frames, ready)) {
-                const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-                // Three pairs in a row that miss their interval mean this GPU cannot keep up.
-                auto& overruns = d->overruns[multiplier];
-                overruns = budgetSeconds > 0 && seconds > budgetSeconds ? overruns + 1 : 0;
-                if (overruns >= 3) {
-                    d->retryRifeAfter[multiplier] = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-                    overruns = 0;
-                    qWarning() << "RIFE needs" << seconds * 1000 << "ms per pair at" << multiplier
-                               << "times source cadence; temporarily using block matching";
-                }
-                d->interpolator = "RIFE";
-                return frames;
-            }
-            qWarning() << "RIFE interpolation failed; using block matching";
-        }
-        d->neural = false;
+        && previous->width == current->width && previous->height == current->height
+        && previous->format == current->format && previous->colorspace == current->colorspace) {
+        auto frames = d->rife(previous, current, multiplier, frameBudget, ready);
+        if (!frames.empty())
+            return frames;
+        d->interpolator = "block matching";
     }
 #endif
     Layout layout;

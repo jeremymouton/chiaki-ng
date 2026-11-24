@@ -132,8 +132,9 @@ target_link_libraries(chiaki PkgConfig::LIBPLACEBO placebo-libav-impl)
 if(APPLE OR WIN32)
 	target_compile_definitions(chiaki PRIVATE CHIAKI_FRAME_GENERATION)
 endif()
+# On macOS RIFE only builds into the frame generation benchmark; the app keeps its Metal engine.
 option(CHIAKI_ENABLE_RIFE "Build Windows Local Motion with ncnn Vulkan frame interpolation" OFF)
-if(WIN32 AND CHIAKI_ENABLE_RIFE)
+if((WIN32 OR APPLE) AND CHIAKI_ENABLE_RIFE)
     find_package(ncnn CONFIG REQUIRED)
     if(NOT NCNN_VULKAN)
         message(FATAL_ERROR "RIFE requires an ncnn build with Vulkan support")
@@ -154,16 +155,17 @@ if(WIN32 AND CHIAKI_ENABLE_RIFE)
     target_include_directories(chiaki-rife PRIVATE "${rife_vendor}" "${CMAKE_CURRENT_BINARY_DIR}")
     target_link_libraries(chiaki-rife PRIVATE ncnn Qt::Core FFMPEG::avutil)
     target_compile_definitions(chiaki-rife INTERFACE CHIAKI_RIFE)
+endif()
+if(WIN32 AND CHIAKI_ENABLE_RIFE)
     target_link_libraries(chiaki chiaki-rife)
 
-    set(rife_model "${rife_vendor}/models/rife-v4.6")
     set(rife_licenses "${rife_vendor}/LICENSE" "${rife_vendor}/NCNN-LICENSE.txt")
     add_custom_command(TARGET chiaki POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${rife_model}" "$<TARGET_FILE_DIR:chiaki>/rife-v4.6"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${rife_licenses} "$<TARGET_FILE_DIR:chiaki>/rife-v4.6"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${rife_vendor}/models" "$<TARGET_FILE_DIR:chiaki>/rife"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${rife_licenses} "$<TARGET_FILE_DIR:chiaki>/rife"
         VERBATIM)
-    install(DIRECTORY "${rife_model}" DESTINATION bin)
-    install(FILES ${rife_licenses} DESTINATION bin/rife-v4.6)
+    install(DIRECTORY "${rife_vendor}/models/" DESTINATION bin/rife)
+    install(FILES ${rife_licenses} DESTINATION bin/rife)
     get_target_property(ncnn_type ncnn TYPE)
     if(ncnn_type STREQUAL "SHARED_LIBRARY")
         add_custom_command(TARGET chiaki POST_BUILD
@@ -274,7 +276,8 @@ if(CHIAKI_ENABLE_TESTS)
         target_link_libraries(chiaki-frame-generation-vulkan-test PRIVATE Qt::Gui FFMPEG::avutil PkgConfig::LIBPLACEBO)
         add_test(NAME frame-generation-vulkan COMMAND chiaki-frame-generation-vulkan-test)
         set_tests_properties(frame-generation-vulkan PROPERTIES SKIP_RETURN_CODE 77)
-        add_executable(chiaki-frame-generation-bench tests/framegenbench.cpp src/framegen/vulkanframes.cpp)
+        add_executable(chiaki-frame-generation-bench tests/framegenbench.cpp src/framegen/vulkanframes.cpp
+            src/framegen/cadence.cpp)
         target_include_directories(chiaki-frame-generation-bench PRIVATE include src/framegen)
         target_link_libraries(chiaki-frame-generation-bench PRIVATE Qt::Gui FFMPEG::avutil PkgConfig::LIBPLACEBO)
         if(TARGET chiaki-rife)

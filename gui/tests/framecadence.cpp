@@ -130,6 +130,17 @@ int main(int argc, char** argv)
             return 1;
         }
     }
+    struct { double interval; int steps; double lookahead, budget; } budgets[] = {
+        { 1 / 30.0, 2, .045, .045 - 1 / 60.0 }, { 1 / 30.0, 3, .045, .9 / 60 }, { 1 / 30.0, 2, .0395, .0395 - 1 / 60.0 },
+        { 1 / 60.0, 2, .045, .9 / 60 }, { 1 / 30.0, 4, .045, .3 / 30 },
+    };
+    for (const auto& b : budgets) {
+        if (std::abs(frameBudget(b.interval, b.steps, b.lookahead) - b.budget) > 1e-9) {
+            std::fprintf(stderr, "frameBudget(%.4f, %d, %.4f) = %.5f, expected %.5f\n", b.interval, b.steps, b.lookahead,
+                frameBudget(b.interval, b.steps, b.lookahead), b.budget);
+            return 1;
+        }
+    }
     if (!FrameEngine::supported())
         return 77;
     // Compile the GPU kernels once, as the app does before a stream needs them.

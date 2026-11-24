@@ -15,7 +15,7 @@ public:
     static int displayHz(QScreen* screen, void* windowView);
     std::vector<VideoFrameRef> interpolate(
         const VideoFrameRef& previous, const VideoFrameRef& current, int multiplier,
-        FrameGenerationMethod method = FrameGenerationMethod::Motion, double budgetSeconds = 0,
+        FrameGenerationMethod method = FrameGenerationMethod::Motion, double frameBudget = 0,
         const GeneratedFrameReady& ready = {});
     // Which technique produced the last Local motion frames; null for the other methods.
     const char* interpolator() const;
