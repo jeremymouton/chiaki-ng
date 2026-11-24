@@ -168,10 +168,10 @@ public:
     QRectF pictureLensBounds() const { return {0.26, 0.095, 0.48, 0.19}; }
     int pictureDetail() const { return picture_detail.loadRelaxed(); }
     void setPictureDetail(int strength);
-#ifdef CHIAKI_FRAME_GENERATION
-    QJsonObject frameGenerationState() const;
     QJsonObject rtxVideoState() const;
     void setRtxVideoQuality(int quality);
+#ifdef CHIAKI_FRAME_GENERATION
+    QJsonObject frameGenerationState() const;
     bool generatingFrames() const { return generation_rate.loadAcquire() > 0; }
     void setFrameGenerationTarget(int fps);
     void setFrameGenerationMethod(int value);
