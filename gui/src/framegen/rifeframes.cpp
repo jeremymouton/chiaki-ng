@@ -41,7 +41,7 @@ const char nv12ToRgbHead[] = R"(#version 450
 layout (binding = 0) readonly buffer luma_blob { uint luma[]; };
 layout (binding = 1) readonly buffer chroma_blob { uint chroma[]; };
 layout (binding = 2) writeonly buffer top_blob { sfp top_blob_data[]; };
-layout (push_constant) uniform parameter { int w; int h; int outw; int outh; int outcstep; int deep; float kr; float kb; } p;
+layout (push_constant) uniform parameter { int w; int h; int outw; int outh; int outcstep; int deep; float kr; float kb; int sx; int sy; } p;
 )";
 const char nv12ToRgbBody[] = R"(
 uint at(int i, bool c) { int n = perWord(); return part(c ? chroma[i / n] : luma[i / n], i % n); }
@@ -54,8 +54,9 @@ void main()
     vec3 rgb = vec3(0.0);
     if (gx < p.w && gy < p.h) {
         float s = levels();
-        float y = (float(at(gy * p.w + gx, false)) - 16.0 * s) / (219.0 * s);
-        int c = (gy / 2) * p.w + (gx / 2) * 2;
+        int x = clamp(gx - p.sx, 0, p.w - 1), yy = clamp(gy - p.sy, 0, p.h - 1);
+        float y = (float(at(yy * p.w + x, false)) - 16.0 * s) / (219.0 * s);
+        int c = (yy / 2) * p.w + (x / 2) * 2;
         float u = (float(at(c, true)) - 128.0 * s) / (224.0 * s);
         float v = (float(at(c + 1, true)) - 128.0 * s) / (224.0 * s);
         float r = y + 2.0 * (1.0 - p.kr) * v, b = y + 2.0 * (1.0 - p.kb) * u;
@@ -78,7 +79,7 @@ layout (binding = 0) readonly buffer rgb_blob { sfp rgb[]; };
 layout (binding = 1) readonly buffer luma_a { uint lumaA[]; };
 layout (binding = 2) readonly buffer luma_b { uint lumaB[]; };
 layout (binding = 3) writeonly buffer luma_out { uint lumaOut[]; };
-layout (push_constant) uniform parameter { int w; int h; int rgbw; int rgbcstep; int deep; float kr; float kb; } p;
+layout (push_constant) uniform parameter { int w; int h; int rgbw; int rgbcstep; int deep; float kr; float kb; int ox; int oy; } p;
 )";
 const char rgbToLumaBody[] = R"(
 uint sampleA(int i) { return part(lumaA[i / perWord()], i % perWord()); }
@@ -108,7 +109,7 @@ void main()
         if (still(x, gy)) {
             value = sampleA(gy * p.w + x);
         } else {
-            int o = gy * p.rgbw + x;
+            int o = clamp(gy - p.oy, 0, p.h - 1) * p.rgbw + clamp(x - p.ox, 0, p.w - 1);
             float y = p.kr * float(rgb[o]) + (1.0 - p.kr - p.kb) * float(rgb[p.rgbcstep + o]) + p.kb * float(rgb[2 * p.rgbcstep + o]);
             value = uint(clamp(round(s * (16.0 + 219.0 * y)), 0.0, 255.0 * s));
         }
@@ -128,7 +129,7 @@ layout (binding = 2) readonly buffer luma_b { uint lumaB[]; };
 layout (binding = 3) readonly buffer chroma_a { uint chromaA[]; };
 layout (binding = 4) readonly buffer chroma_b { uint chromaB[]; };
 layout (binding = 5) writeonly buffer chroma_out { uint chromaOut[]; };
-layout (push_constant) uniform parameter { int w; int h; int rgbw; int rgbcstep; int deep; float kr; float kb; } p;
+layout (push_constant) uniform parameter { int w; int h; int rgbw; int rgbcstep; int deep; float kr; float kb; int ox; int oy; } p;
 )";
 const char rgbToChromaBody[] = R"(
 bool stillLuma(int x, int y)
@@ -162,7 +163,7 @@ void main()
             vec3 sum = vec3(0.0);
             for (int dy = 0; dy < 2; ++dy)
                 for (int dx = 0; dx < 2; ++dx) {
-                    int o = (y + dy) * p.rgbw + x + dx;
+                    int o = clamp(y + dy - p.oy, 0, p.h - 1) * p.rgbw + clamp(x + dx - p.ox, 0, p.w - 1);
                     sum += vec3(float(rgb[o]), float(rgb[p.rgbcstep + o]), float(rgb[2 * p.rgbcstep + o]));
                 }
             vec3 c = sum * 0.25;
@@ -245,13 +246,58 @@ int luma8(const AVFrame* f, int x, int y)
     return deep(f) ? reinterpret_cast<const uint16_t*>(row)[x] >> 8 : row[x];
 }
 
-// A scene cut has no in-between: interpolating across it smears two shots together.
-bool sceneCut(const AVFrame* a, const AVFrame* b)
+// Gradients of the column and row means of a picture's luma, at half resolution. A camera pan shifts
+// them as a whole, while independent motion and parallax blur the match.
+struct Profile {
+    std::vector<float> columns, rows;
+};
+
+Profile profile(const AVFrame* f)
+{
+    std::vector<float> columns(f->width / 2), rows(f->height / 2);
+    for (int y = 0; y < int(rows.size()); ++y)
+        for (int x = 0; x < int(columns.size()); ++x) {
+            const int v = luma8(f, 2 * x, 2 * y);
+            columns[x] += v;
+            rows[y] += v;
+        }
+    const auto gradient = [](std::vector<float>& values, float count) {
+        for (int i = int(values.size()) - 1; i > 0; --i)
+            values[i] = (values[i] - values[i - 1]) / count;
+        values[0] = 0;
+    };
+    gradient(columns, float(rows.size()));
+    gradient(rows, float(columns.size()));
+    return { std::move(columns), std::move(rows) };
+}
+
+// The shift of q against p, in profile samples, when it matches clearly better than no shift.
+int profileShift(const std::vector<float>& p, const std::vector<float>& q)
+{
+    const int n = int(p.size()), range = n / 4;
+    const auto cost = [&](int shift) {
+        double total = 0;
+        for (int i = std::max(1, 1 - shift); i < std::min(n, n - shift); ++i)
+            total += std::abs(p[i] - q[i + shift]);
+        return total / (n - std::abs(shift) - 1);
+    };
+    int best = 0;
+    double bestCost = cost(0);
+    const double still = bestCost;
+    for (int shift = -range; shift <= range; ++shift)
+        if (const double c = cost(shift); c < bestCost)
+            bestCost = c, best = shift;
+    return bestCost < 0.6 * still ? best : 0;
+}
+
+// A scene cut has no in-between: interpolating across it smears two shots together. A camera pan
+// by (dx, dy) is compared where the two pictures overlap.
+bool sceneCut(const AVFrame* a, const AVFrame* b, int dx = 0, int dy = 0)
 {
     long total = 0, count = 0;
-    for (int y = 4; y < a->height; y += 16)
-        for (int x = 4; x < a->width; x += 16, ++count)
-            total += std::abs(luma8(a, x, y) - luma8(b, x, y));
+    for (int y = std::max(4, 4 - dy); y < std::min(a->height, a->height - dy); y += 16)
+        for (int x = std::max(4, 4 - dx); x < std::min(a->width, a->width - dx); x += 16, ++count)
+            total += std::abs(luma8(a, x, y) - luma8(b, x + dx, y + dy));
     return count && total > 40 * count;
 }
 
@@ -282,7 +328,9 @@ struct RifeFrames::Impl {
     struct Uploaded {
         VideoFrameRef frame;
         ncnn::VkMat luma, chroma, rgb, soft;
+        int sx = 0, sy = 0;
     };
+    std::pair<VideoFrameRef, Profile> lastProfile;
     Uploaded cached;
     std::map<int, ncnn::VkMat> timesteps;
     std::mutex lock;
@@ -340,11 +388,21 @@ struct RifeFrames::Impl {
         u.frame = image;
         cmd.record_clone(luma, u.luma, opt);
         cmd.record_clone(chroma, u.chroma, opt);
+        return !u.luma.empty() && !u.chroma.empty() && convert(u, 0, 0, cmd);
+    }
+
+    bool convert(Uploaded& u, int sx, int sy, ncnn::VkCompute& cmd)
+    {
+        const AVFrame* f = u.frame.get();
+        const auto opt = options();
+        const int wp = (f->width + padding - 1) / padding * padding, hp = (f->height + padding - 1) / padding * padding;
+        u.sx = sx;
+        u.sy = sy;
         u.rgb.create(wp, hp, 3, opt.use_fp16_storage ? 2u : 4u, 1, blobs);
-        if (u.luma.empty() || u.chroma.empty() || u.rgb.empty())
+        if (u.rgb.empty())
             return false;
         const auto [kr, kb] = coefficients(f);
-        std::vector<ncnn::vk_constant_type> constants(8);
+        std::vector<ncnn::vk_constant_type> constants(10);
         constants[0].i = f->width;
         constants[1].i = f->height;
         constants[2].i = u.rgb.w;
@@ -353,6 +411,8 @@ struct RifeFrames::Impl {
         constants[5].i = deep(f);
         constants[6].f = kr;
         constants[7].f = kb;
+        constants[8].i = sx;
+        constants[9].i = sy;
         cmd.record_pipeline(toRgb, { u.luma, u.chroma, u.rgb }, constants, dispatch(wp, hp, 1));
         if (softener) {
             u.soft.create(wp, hp, 3, opt.use_fp16_storage ? 2u : 4u, 1, blobs);
@@ -488,14 +548,22 @@ bool RifeFrames::interpolate(const VideoFrameRef& a, const VideoFrameRef& b, int
     if (!accepts(a.get()) || !accepts(b.get()) || a->width != b->width || a->height != b->height
         || a->format != b->format || a->colorspace != b->colorspace || multiplier < 2)
         return false;
-    if (sceneCut(a.get(), b.get())) {
+    const std::lock_guard guard(d->lock);
+    // A fast camera pan moves everything further than the network can follow. Both pictures are moved
+    // halfway towards each other first, so it only sees what is left: parallax and moving objects.
+    const Profile before = d->lastProfile.first == a ? std::move(d->lastProfile.second) : profile(a.get());
+    d->lastProfile = { b, profile(b.get()) };
+    int shiftX = 2 * profileShift(before.columns, d->lastProfile.second.columns);
+    int shiftY = 2 * profileShift(before.rows, d->lastProfile.second.rows);
+    if (std::abs(shiftX) + std::abs(shiftY) < 16)
+        shiftX = shiftY = 0;
+    if (sceneCut(a.get(), b.get(), shiftX, shiftY)) {
         for (int k = 1; k < multiplier; ++k)
             out.push_back(2 * k < multiplier ? a : b);
         return true;
     }
     const int w = a->width, h = a->height, rowBytes = w * (deep(b.get()) ? 2 : 1), perWord = deep(b.get()) ? 2 : 4;
     const auto [kr, kb] = coefficients(b.get());
-    const std::lock_guard guard(d->lock);
     auto discardUnsubmitted = qScopeGuard([this] { d->timesteps.clear(); });
     const auto opt = d->options();
     Impl::Uploaded first;
@@ -523,6 +591,13 @@ bool RifeFrames::interpolate(const VideoFrameRef& a, const VideoFrameRef& b, int
                 return false;
             if (!d->upload(b, second, cmd))
                 return false;
+            if (shiftX || shiftY) {
+                if (!d->convert(first, shiftX / 2, shiftY / 2, cmd)
+                    || !d->convert(second, shiftX / 2 - shiftX, shiftY / 2 - shiftY, cmd))
+                    return false;
+            } else if ((first.sx || first.sy) && !d->convert(first, 0, 0, cmd)) {
+                return false;
+            }
         }
         if (!stage(d->timing.upload))
             return false;
@@ -545,7 +620,7 @@ bool RifeFrames::interpolate(const VideoFrameRef& a, const VideoFrameRef& b, int
         chromaOut.create(rowBytes, h / 2, (size_t)1u, 1, d->blobs);
         if (lumaOut.empty() || chromaOut.empty())
             return false;
-        std::vector<ncnn::vk_constant_type> constants(7);
+        std::vector<ncnn::vk_constant_type> constants(9);
         constants[0].i = w;
         constants[1].i = h;
         constants[2].i = rgb.w;
@@ -553,6 +628,9 @@ bool RifeFrames::interpolate(const VideoFrameRef& a, const VideoFrameRef& b, int
         constants[4].i = deep(b.get());
         constants[5].f = kr;
         constants[6].f = kb;
+        // The aligned pictures meet halfway; frame k of multiplier sits (k / multiplier - 1/2) of the way on.
+        constants[7].i = int(std::lround((double(k) / multiplier - 0.5) * shiftX));
+        constants[8].i = int(std::lround((double(k) / multiplier - 0.5) * shiftY));
         cmd.record_pipeline(d->toLuma, { rgb, first.luma, second.luma, lumaOut }, constants, Impl::dispatch(w / perWord, h, 1));
         cmd.record_pipeline(d->toChroma, { rgb, first.luma, second.luma, first.chroma, second.chroma, chromaOut }, constants,
             Impl::dispatch(w / perWord, h / 2, 1));
