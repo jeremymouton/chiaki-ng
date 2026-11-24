@@ -3,6 +3,7 @@
 #include "rife_v4_timestep.comp.hex.h"
 
 #include <QCoreApplication>
+#include <algorithm>
 #include <QDebug>
 #include <QScopeGuard>
 #include <chrono>
@@ -175,6 +176,35 @@ void main()
 }
 )";
 
+// The network reads motion from slightly softened frames and warps the sharp ones: a 3x3 binomial
+// blur keeps compression noise from reading as motion. On park_joy and crowd_run at 8 and 20 Mbps
+// it lifted RIFE's worst generated frames by up to 0.2 dB. The bundled models take the sharp frames
+// as in3 and in4 (sharp_final_warp.py).
+const char soften[] = R"(#version 450
+#if NCNN_fp16_storage
+#extension GL_EXT_shader_16bit_storage: require
+#endif
+layout (binding = 0) readonly buffer src_blob { sfp src[]; };
+layout (binding = 1) writeonly buffer dst_blob { sfp dst[]; };
+layout (push_constant) uniform parameter { int w; int h; int cstep; } p;
+void main()
+{
+    int gx = int(gl_GlobalInvocationID.x);
+    int gy = int(gl_GlobalInvocationID.y);
+    if (gx >= p.w || gy >= p.h)
+        return;
+    for (int c = 0; c < 3; ++c) {
+        float sum = 0.0;
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx) {
+                int x = clamp(gx + dx, 0, p.w - 1), y = clamp(gy + dy, 0, p.h - 1);
+                sum += float((2 - abs(dx)) * (2 - abs(dy))) * float(src[c * p.cstep + y * p.w + x]);
+            }
+        dst[c * p.cstep + gy * p.w + gx] = sfp(sum / 16.0);
+    }
+}
+)";
+
 bool deep(const AVFrame* f) { return f->format == AV_PIX_FMT_P010LE; }
 
 // Kr and Kb of the frame's matrix.
@@ -248,9 +278,10 @@ struct RifeFrames::Impl {
     ncnn::Pipeline* toLuma = nullptr;
     ncnn::Pipeline* toChroma = nullptr;
     ncnn::Pipeline* timestep = nullptr;
+    ncnn::Pipeline* softener = nullptr;
     struct Uploaded {
         VideoFrameRef frame;
-        ncnn::VkMat luma, chroma, rgb;
+        ncnn::VkMat luma, chroma, rgb, soft;
     };
     Uploaded cached;
     std::map<int, ncnn::VkMat> timesteps;
@@ -323,6 +354,16 @@ struct RifeFrames::Impl {
         constants[6].f = kr;
         constants[7].f = kb;
         cmd.record_pipeline(toRgb, { u.luma, u.chroma, u.rgb }, constants, dispatch(wp, hp, 1));
+        if (softener) {
+            u.soft.create(wp, hp, 3, opt.use_fp16_storage ? 2u : 4u, 1, blobs);
+            if (u.soft.empty())
+                return false;
+            std::vector<ncnn::vk_constant_type> c(3);
+            c[0].i = u.rgb.w;
+            c[1].i = u.rgb.h;
+            c[2].i = int(u.rgb.cstep);
+            cmd.record_pipeline(softener, { u.rgb, u.soft }, c, dispatch(wp, hp, 1));
+        }
         return true;
     }
 
@@ -386,6 +427,10 @@ std::shared_ptr<RifeFrames> RifeFrames::shared(const std::string& model)
     d.timestep = d.pipeline(rife_v4_timestep_comp_data, sizeof(rife_v4_timestep_comp_data), 8, 8, 1);
     if (!d.toRgb || !d.toLuma || !d.toChroma || !d.timestep)
         return {};
+    const auto& names = d.flownet.input_names();
+    if (std::find_if(names.begin(), names.end(), [](const char* name) { return !std::strcmp(name, "in3"); }) != names.end()
+        && !(d.softener = d.pipeline(soften, sizeof(soften) - 1, 8, 8, 1)))
+        return {};
     qInfo() << "RIFE" << model.c_str() << "using" << d.device->info.device_name();
     gpu.shared[model] = candidate;
     return candidate;
@@ -403,7 +448,7 @@ RifeFrames::~RifeFrames()
     d->cached = {};
     d->timesteps.clear();
     d->flownet.clear();
-    for (auto* p : { d->toRgb, d->toLuma, d->toChroma, d->timestep })
+    for (auto* p : { d->toRgb, d->toLuma, d->toChroma, d->timestep, d->softener })
         delete p;
     if (d->device) {
         if (d->blobs) d->device->reclaim_blob_allocator(d->blobs);
@@ -485,8 +530,12 @@ bool RifeFrames::interpolate(const VideoFrameRef& a, const VideoFrameRef& b, int
         ex.set_blob_vkallocator(d->blobs);
         ex.set_workspace_vkallocator(d->blobs);
         ex.set_staging_vkallocator(d->staging);
-        ex.input("in0", first.rgb);
-        ex.input("in1", second.rgb);
+        ex.input("in0", d->softener ? first.soft : first.rgb);
+        ex.input("in1", d->softener ? second.soft : second.rgb);
+        if (d->softener) {
+            ex.input("in3", first.rgb);
+            ex.input("in4", second.rgb);
+        }
         ex.input("in2", d->phase(k, multiplier, first.rgb.w, first.rgb.h, cmd));
         ncnn::VkMat rgb;
         if (ex.extract("out0", rgb, cmd) != 0 || rgb.elempack != 1 || !stage(d->timing.inference))

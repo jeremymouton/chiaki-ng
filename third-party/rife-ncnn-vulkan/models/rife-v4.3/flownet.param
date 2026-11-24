@@ -1,10 +1,12 @@
 7767517
-139 170
+141 170
 Input                    in0                      0 1 in0
-Split                    splitncnn_input0         1 6 in0 in0_splitncnn_0 in0_splitncnn_1 in0_splitncnn_2 in0_splitncnn_3 in0_splitncnn_4 in0_splitncnn_5
+Split                    splitncnn_input0         1 5 in0 in0_splitncnn_1 in0_splitncnn_2 in0_splitncnn_3 in0_splitncnn_4 in0_splitncnn_5
 Input                    in1                      0 1 in1
-Split                    splitncnn_input1         1 6 in1 in1_splitncnn_0 in1_splitncnn_1 in1_splitncnn_2 in1_splitncnn_3 in1_splitncnn_4 in1_splitncnn_5
+Split                    splitncnn_input1         1 5 in1 in1_splitncnn_1 in1_splitncnn_2 in1_splitncnn_3 in1_splitncnn_4 in1_splitncnn_5
 Input                    in2                      0 1 in2
+Input                    in3                      0 1 in3
+Input                    in4                      0 1 in4
 Concat                   Concat_0                 2 1 in0_splitncnn_5 in1_splitncnn_5 133
 Crop                     Slice_5                  1 1 133 138 -23309=1,0 -23310=1,1 -23311=1,0
 BinaryOp                 Mul_7                    1 1 138 140 0=2 1=1
@@ -130,9 +132,9 @@ Eltwise                  Add_271                  2 1 362_splitncnn_0 435 443 0=
 Split                    splitncnn_11             1 2 443 443_splitncnn_0 443_splitncnn_1
 BinaryOp                 Add_272                  2 1 363_splitncnn_0 442 444
 Crop                     Slice_277                1 1 443_splitncnn_1 449 -23309=1,0 -23310=1,2 -23311=1,0
-rife.Warp                warp_278                 2 1 in0_splitncnn_0 449 450 0=6
+rife.Warp                warp_278                 2 1 in3 449 450 0=6
 Crop                     Slice_283                1 1 443_splitncnn_0 455 -23309=1,2 -23310=1,4 -23311=1,0
-rife.Warp                warp_284                 2 1 in1_splitncnn_0 455 456 0=6
+rife.Warp                warp_284                 2 1 in4 455 456 0=6
 Sigmoid                  Sigmoid_285              1 1 444 457
 Split                    splitncnn_12             1 2 457 457_splitncnn_0 457_splitncnn_1
 BinaryOp                 Mul_286                  2 1 450 457_splitncnn_1 458 0=2
