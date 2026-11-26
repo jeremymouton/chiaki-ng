@@ -94,10 +94,22 @@ public:
         view.navigationDelegate = handler;
         view.hidden = YES;
         [parent addSubview:view];
-        corner = [ChiakiPictureButton buttonWithTitle:NSLocalizedString(@"Live picture  ⌘O", nil)
-                                               target:handler
-                                               action:@selector(openPicture:)];
-        corner.bezelStyle = NSBezelStyleRounded;
+        corner = [ChiakiPictureButton
+            buttonWithTitle:NSLocalizedString(@"Live picture", nil)
+                      image:[NSImage imageWithSystemSymbolName:@"slider.horizontal.3" accessibilityDescription:nil]
+                     target:handler
+                     action:@selector(openPicture:)];
+        corner.bordered = NO;
+        corner.imagePosition = NSImageLeading;
+        corner.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:10
+                                                                                     weight:NSFontWeightMedium];
+        corner.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+        corner.contentTintColor = [NSColor colorWithRed:0.965 green:0.965 blue:0.988 alpha:1];
+        corner.wantsLayer = YES;
+        corner.layer.cornerRadius = 13;
+        corner.layer.borderWidth = 1;
+        corner.layer.borderColor = [NSColor colorWithWhite:1 alpha:0.12].CGColor;
+        corner.layer.backgroundColor = [NSColor colorWithRed:0.05 green:0.055 blue:0.09 alpha:0.5].CGColor;
         corner.toolTip = NSLocalizedString(@"Open live picture settings (Command-O)", nil);
         corner.alphaValue = 0.8;
         corner.hidden = YES;
@@ -142,11 +154,18 @@ public:
         view.layer.cornerRadius = panel.x() > 0 && panel.y() > 0 ? 16 : 0;
         corner.frame = frame(cornerRect);
     }
-    void show(bool visible, bool playing) override
+    void show(bool visible, bool playing, bool cornerVisible) override
     {
         view.hidden = !visible;
-        corner.hidden = !playing || visible;
+        corner.hidden = !cornerVisible;
         pictureItem.enabled = playing;
+    }
+    bool cornerHovered() const override
+    {
+        if (corner.hidden)
+            return false;
+        const NSPoint mouse = [corner convertPoint:corner.window.mouseLocationOutsideOfEventStream fromView:nil];
+        return NSPointInRect(mouse, corner.bounds);
     }
     void focus(bool web) override { [view.window makeFirstResponder:web ? view : view.superview]; }
 };

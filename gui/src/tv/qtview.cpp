@@ -2,9 +2,11 @@
 #include "tvmenu.h"
 #include "qmlmainwindow.h"
 
+#include <QCursor>
 #include <QFile>
 #include <QJsonDocument>
 #include <QKeySequence>
+#include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
 #include <QWebChannel>
@@ -58,6 +60,23 @@ protected:
     QWebEnginePage* createWindow(WebWindowType) override { return nullptr; }
 };
 
+QIcon tuneIcon()
+{
+    QPixmap pixmap(32, 32);
+    pixmap.setDevicePixelRatio(2);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(QColor(246, 246, 252, 200), 1.6, Qt::SolidLine, Qt::RoundCap));
+    painter.drawLine(QPointF(2, 4), QPointF(9, 4));
+    painter.drawLine(QPointF(13, 4), QPointF(14, 4));
+    painter.drawLine(QPointF(2, 12), QPointF(3, 12));
+    painter.drawLine(QPointF(7, 12), QPointF(14, 12));
+    painter.drawEllipse(QPointF(11, 4), 1.8, 1.8);
+    painter.drawEllipse(QPointF(5, 12), 1.8, 1.8);
+    return QIcon(pixmap);
+}
+
 class EventHook final : public QObject {
 public:
     explicit EventHook(std::function<bool(QObject*, QEvent*)> hook)
@@ -73,8 +92,12 @@ private:
 class QtTvView final : public TvView {
     QmlMainWindow* window;
     // A Vulkan swapchain on Windows is drawn over the main window's child windows, so there the
-    // menu and its corner button are owned windows that follow the main window instead.
+    // menu is an owned window that follows the main window instead. The corner button always is:
+    // gamescope flips the video straight to the screen while no child window covers it, and draws
+    // only override-redirect windows over it, like the stats overlay.
     const bool floating;
+    // gamescope checks for covering child windows only when the video swapchain is created.
+    const bool gamescope = qEnvironmentVariable("XDG_CURRENT_DESKTOP") == "gamescope";
     QWebEngineProfile profile;
     QWebEngineView view;
     QPushButton corner;
@@ -90,7 +113,7 @@ class QtTvView final : public TvView {
             attach(*static_cast<QWidget*>(object));
         // Windows closing the menu window (End task, its window menu) closes the app instead;
         // Qt's own closes while quitting go through.
-        if (event->type() == QEvent::Close && floating && event->spontaneous()) {
+        if (event->type() == QEvent::Close && floats(object) && event->spontaneous()) {
             event->ignore();
             QMetaObject::invokeMethod(window, &QWindow::close, Qt::QueuedConnection);
             return true;
@@ -98,28 +121,32 @@ class QtTvView final : public TvView {
         return false;
     } };
 
+    bool floats(const QObject* widget) const { return widget == &corner || floating; }
     void attach(QWidget& widget)
     {
         widget.setWindowFlag(Qt::FramelessWindowHint);
         widget.setAttribute(Qt::WA_NativeWindow);
         widget.winId();
-        if (floating)
+        if (floats(&widget))
             widget.windowHandle()->setTransientParent(window);
         else
             widget.windowHandle()->setParent(window);
     }
     void place()
     {
-        const QPoint origin = floating ? window->mapToGlobal(QPoint()) : QPoint();
-        view.setGeometry(panelRect.translated(origin));
+        const QPoint origin = window->mapToGlobal(QPoint());
+        view.setGeometry(floating ? panelRect.translated(origin) : panelRect);
         corner.setGeometry(cornerRect.translated(origin));
     }
     void applyVisibility()
     {
         // Showing the menu again after the main window closes cancels or vetoes Qt's quit.
         const bool host = window->isVisible();
+        const bool viewWasVisible = view.isVisible();
         view.setVisible(menuShown && host);
         corner.setVisible(cornerShown && host);
+        if (gamescope && view.isVisible() != viewWasVisible)
+            window->recreateSwapchain();
     }
 
 public:
@@ -133,12 +160,17 @@ public:
     {
         if (floating) {
             view.setWindowFlags(Qt::Tool);
-            corner.setWindowFlags(Qt::Tool | Qt::WindowDoesNotAcceptFocus);
             view.setAttribute(Qt::WA_ShowWithoutActivating);
-            corner.setAttribute(Qt::WA_ShowWithoutActivating);
-            QObject::connect(window, &QWindow::xChanged, &view, [this] { place(); });
-            QObject::connect(window, &QWindow::yChanged, &view, [this] { place(); });
         }
+#ifdef Q_OS_WIN
+        corner.setWindowFlags(Qt::Tool | Qt::WindowDoesNotAcceptFocus);
+#else
+        corner.setWindowFlags(Qt::ToolTip | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus);
+#endif
+        corner.setAttribute(Qt::WA_ShowWithoutActivating);
+        corner.setAttribute(Qt::WA_TranslucentBackground);
+        QObject::connect(window, &QWindow::xChanged, &view, [this] { place(); });
+        QObject::connect(window, &QWindow::yChanged, &view, [this] { place(); });
         QObject::connect(window, &QWindow::visibleChanged, &view, [this] { applyVisibility(); });
         page = new MenuPage(&profile, &view);
         view.setPage(page);
@@ -155,12 +187,15 @@ public:
             Qt::QueuedConnection);
         QObject::connect(&corner, &QPushButton::clicked, window, &QmlMainWindow::togglePictureMenu);
         const QString shortcut = QKeySequence(Qt::CTRL | Qt::Key_O).toString(QKeySequence::NativeText);
-        corner.setText(QObject::tr("Live picture  %1").arg(shortcut));
+        corner.setText(QObject::tr("Live picture"));
+        corner.setIcon(tuneIcon());
+        corner.setIconSize(QSize(13, 13));
         corner.setAccessibleName(QObject::tr("Open live picture settings"));
         corner.setToolTip(QObject::tr("Open live picture settings (%1)").arg(shortcut));
-        corner.setStyleSheet("QPushButton { background: #1a1b29; color: #f6f6fc; border: 1px solid #45475b; "
-                             "border-radius: 5px; } "
-                             "QPushButton:hover { background: #e9eaff; color: #151526; }");
+        corner.setStyleSheet("QPushButton { background: rgba(13, 14, 23, 128); color: rgba(246, 246, 252, 200); "
+                             "border: 1px solid rgba(255, 255, 255, 31); border-radius: 13px; padding: 0 10px; "
+                             "font-size: 12px; font-weight: 500; } "
+                             "QPushButton:hover { background: rgba(26, 27, 41, 220); color: #f6f6fc; }");
         attach(view);
         attach(corner);
         view.installEventFilter(&hook);
@@ -191,11 +226,15 @@ public:
             view.clearMask();
         }
     }
-    void show(bool visible, bool playing) override
+    void show(bool visible, bool, bool cornerVisible) override
     {
         menuShown = visible;
-        cornerShown = playing && !visible;
+        cornerShown = cornerVisible;
         applyVisibility();
+    }
+    bool cornerHovered() const override
+    {
+        return corner.isVisible() && corner.rect().contains(corner.mapFromGlobal(QCursor::pos()));
     }
     void focus(bool web) override
     {

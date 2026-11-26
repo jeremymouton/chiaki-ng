@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 #include <QKeyEvent>
 #include <QSettings>
+#include <QTimer>
 #include <algorithm>
 #include <cmath>
 
@@ -67,17 +68,30 @@ struct TvMenu::Impl {
     int trialDetail = 0;
     int savedMode = 0;
     int trialMode = 0;
+    QTimer cornerIdle;
+    bool cornerAwake = false;
 };
 
 TvMenu::TvMenu(QmlMainWindow* window, QObject* root)
     : QObject(window)
-    , d(new Impl {})
+    , d(new Impl())
 {
     d->window = window;
     d->root = root;
     d->schema = QJsonDocument::fromJson(resource(":/tv/settings.json")).object();
     d->side = QSettings().value("tvMenu/sidePanel", false).toBool();
     d->view = TvView::create(window, this);
+    d->cornerIdle.setSingleShot(true);
+    d->cornerIdle.setInterval(3000);
+    connect(&d->cornerIdle, &QTimer::timeout, this, [this] {
+        if (d->view->cornerHovered()) {
+            d->cornerIdle.start();
+            return;
+        }
+        d->cornerAwake = false;
+        showView();
+    });
+    window->installEventFilter(this);
     QByteArray html = resource(":/tv/index.html");
     html.replace("/* EMBED_STYLE */", resource(":/tv/build.css"));
     html.replace("/* EMBED_SCRIPT */", resource(":/tv/menu.js"));
@@ -151,7 +165,7 @@ void TvMenu::webProcessEnded()
     if (d->picture)
         closePicture();
     d->visible = false;
-    d->view->show(false, false);
+    showView();
     d->view->load(d->html);
 }
 
@@ -262,7 +276,7 @@ void TvMenu::layout()
         const int x = d->side ? size.width() - width - margin : (size.width() - width) / 2;
         panel = QRect(x, size.height() - margin - height, width, height);
     }
-    d->view->layout(panel, QRect(size.width() - 168, 12, 156, 32));
+    d->view->layout(panel, QRect(size.width() - 128, 7, 116, 26));
 }
 
 void TvMenu::refresh()
@@ -273,11 +287,10 @@ void TvMenu::refresh()
     const bool hasForm = !form.isEmpty() && !(d->suspended && form.value("id") == "audioSession");
     const bool visible = hasForm || pictureOpen()
         || (!d->window->getBackend()->qmlSession() && d->root->property("tvHomeAvailable").toBool());
-    const bool playing = d->window->getBackend()->qmlSession() != nullptr;
     const bool wasVisible = d->visible;
     d->visible = visible;
     layout();
-    d->view->show(visible, playing);
+    showView();
     if (visible) {
         sendState();
         const bool capture = currentForm(d->root).value("id") == "captureKey";
@@ -288,6 +301,30 @@ void TvMenu::refresh()
         if (!d->suspended) d->view->evaluate("window.tvHidden()");
         d->view->focus(false);
     }
+}
+
+void TvMenu::showView()
+{
+    const bool playing = d->window->getBackend()->qmlSession() != nullptr;
+    d->view->show(d->visible, playing, playing && d->ready && !d->visible && d->cornerAwake);
+}
+
+bool TvMenu::eventFilter(QObject* object, QEvent* event)
+{
+    switch (event->type()) {
+    case QEvent::MouseMove:
+    case QEvent::MouseButtonPress:
+    case QEvent::TouchBegin:
+        d->cornerIdle.start();
+        if (!d->cornerAwake) {
+            d->cornerAwake = true;
+            showView();
+        }
+        break;
+    default:
+        break;
+    }
+    return QObject::eventFilter(object, event);
 }
 
 void TvMenu::sendState()

@@ -23,10 +23,14 @@ public:
 public slots:
     void refresh();
 
+protected:
+    bool eventFilter(QObject* object, QEvent* event) override;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> d;
     void layout();
+    void showView();
     void hidePicture(const QString &input = {});
     void closePicture(bool keep = false);
     void sendState();

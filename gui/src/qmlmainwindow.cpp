@@ -2803,6 +2803,14 @@ void QmlMainWindow::requestOverlayUpdate()
     scheduleUpdate(true, UpdateRequestReason::Unknown);
 }
 
+void QmlMainWindow::recreateSwapchain()
+{
+    if (render_backend != RenderBackend::Vulkan)
+        return;
+    swapchain_recreate_pending.storeRelease(1);
+    scheduleUpdate(true, UpdateRequestReason::VSync);
+}
+
 void QmlMainWindow::presentStartupWarmupFrame(unsigned width, unsigned height, bool hdr)
 {
     if (has_video || width == 0 || height == 0)
@@ -5784,11 +5792,17 @@ renderer_backend_ready:
         quick_render->initialize();
         doneOpenGLContextCurrent();
     } else {
-#if defined(Q_OS_WIN) && defined(CHIAKI_HAVE_TV_MENU)
-        // Qt WebEngine draws nothing through Qt Quick's Vulkan backend on Windows (QTBUG-139335).
-        // Once this window holds its Vulkan QRhi, the TV menu's web view can use Direct3D 11 instead.
+#if defined(CHIAKI_HAVE_TV_MENU) && !defined(Q_OS_MACOS)
+        // Once this window holds its Vulkan QRhi, the TV menu's web view composites through another API.
+        // Windows: Qt WebEngine draws nothing through Qt Quick's Vulkan backend (QTBUG-139335).
+        // Linux: under gamescope, a second Vulkan swapchain in the same window deadlocked the video's
+        // present after the panel resized a few dozen times.
         QMetaObject::invokeMethod(quick_render, &QQuickRenderControl::initialize, Qt::BlockingQueuedConnection);
+#ifdef Q_OS_WIN
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
+#else
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+#endif
 #else
         QMetaObject::invokeMethod(quick_render, &QQuickRenderControl::initialize);
 #endif

@@ -186,6 +186,7 @@ public:
     Q_INVOKABLE void grabInput();
     Q_INVOKABLE void releaseInput();
     Q_INVOKABLE void requestOverlayUpdate();
+    void recreateSwapchain();
     Q_INVOKABLE void setOverlayInteractionActive(bool active);
     StreamFrameCounts streamFrameCounts() const;
     void requestPictureStats() { picture_stats_requested.storeRelease(1); }

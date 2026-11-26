@@ -15,6 +15,7 @@ public:
     virtual void load(const QString& html) = 0;
     virtual void evaluate(const QString& script) = 0;
     virtual void layout(const QRect& panel, const QRect& corner) = 0;
-    virtual void show(bool visible, bool playing) = 0;
+    virtual void show(bool visible, bool playing, bool corner) = 0;
+    virtual bool cornerHovered() const = 0;
     virtual void focus(bool web) = 0;
 };
