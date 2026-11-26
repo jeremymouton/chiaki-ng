@@ -139,6 +139,15 @@ function notice(message) {
     noticeTimer = setTimeout(() => (box.textContent = ""), 3200);
 }
 window.tvNotice = (title, text) => notice([title, text].filter(Boolean).join(" · "));
+// Android lists the native pages it offers, describes the settings groups it fills differently
+// and sets oneStreamProfile, because one stream setting there covers every console and
+// connection; the desktop does none of these.
+function hostOffers(page) {
+    return !state.nativePages || state.nativePages.includes(page);
+}
+function hasGroup(name) {
+    return name === "Consoles" || Object.entries(catalog).some(([key, rule]) => rule.group === name && key in state.values);
+}
 function currentHost() {
     return state.hosts.find((h) => h.id === selected) || state.hosts[0];
 }
@@ -219,29 +228,38 @@ function home() {
     const consoleType = host?.ps5 === false ? "PS4" : "PS5";
     const connection = host?.route === "PlayStation Network" ? "Remote" : "Local";
     const profile = connection + consoleType;
-    tiles.append(
-        tile("Stream settings", "Stream", valueLabel("resolution" + profile) + " · " +
+    const values = state.values;
+    if ("resolution" + profile in values)
+        tiles.append(tile("Stream settings", "Stream", valueLabel("resolution" + profile) + " · " +
             valueLabel("fps" + profile), "stream", () => {
                 streamConsole = consoleType;
                 streamRoute = connection;
                 settings("Stream", "Stream settings");
-            }),
-        tile("Picture settings", "Picture", valueLabel("videoPreset"), "picture", () =>
+            }));
+    if ("videoPreset" in values)
+        tiles.append(tile("Picture settings", "Picture", valueLabel("videoPreset"), "picture", () =>
             settings("Picture", "Picture settings"),
-        ),
-        tile(
+        ));
+    if ("audioVolume" in values)
+        tiles.append(tile(
             "Sound",
             "Sound",
-            "Volume " + Math.round((state.values.audioVolume * 100) / 128) + "%",
+            "Volume " + Math.round((values.audioVolume * 100) / 128) + "%",
             "sound",
             () => settings("Sound", "Sound"),
-        ),
-        tile("Controls", "Controls", "Rumble · " + valueLabel("rumbleHapticsIntensity"), "input", () =>
+        ));
+    if (hasGroup("Input")) {
+        const rumble = "rumbleHapticsIntensity" in values ? valueLabel("rumbleHapticsIntensity")
+            : values.rumbleEnabled ? "On" : "Off";
+        tiles.append(tile("Controls", "Controls", "Rumble · " + rumble, "input", () =>
             settings("Input", "Controls"),
-        ),
-    );
-    quick.append(el("h2", "", "Quick settings"), tiles);
-    main.append(hero, quick);
+        ));
+    }
+    main.append(hero);
+    if (tiles.childElementCount) {
+        quick.append(el("h2", "", "Quick settings"), tiles);
+        main.append(quick);
+    }
 }
 function nativeRow(label, key, fn) {
     const b = button("", key, "row", fn);
@@ -609,7 +627,8 @@ function section() {
     const layout = el("div", "settings"),
         aside = el("nav", "categories");
     aside.setAttribute("aria-label", "Settings categories");
-    for (const name of groups) {
+    if (!hasGroup(group)) group = groups.find(hasGroup);
+    for (const name of groups.filter(hasGroup)) {
         const b = button("", "group-" + name, "groupBtn", () => settings(name));
         const glyph = { Picture: "picture", Stream: "stream", Sound: "sound", Input: "input" }[name];
         if (glyph) b.append(icon(glyph));
@@ -621,7 +640,7 @@ function section() {
         intro = el("div", "sectionhead");
     intro.append(
         el("h2", "", group === "Input" ? "Controls" : group),
-        el("p", "desc", descriptions[group]),
+        el("p", "desc", state.descriptions?.[group] || descriptions[group]),
     );
     body.append(intro);
     const list = el("div", "list");
@@ -641,7 +660,7 @@ function section() {
                 render();
             }));
         }
-        intro.append(bar);
+        if (!state.oneStreamProfile) intro.append(bar);
     }
     if (group === "Consoles") {
         const b = nativeRow("Find consoles on this network", "discovery", () => send("discovery"));
@@ -649,14 +668,14 @@ function section() {
         b.setAttribute("aria-checked", String(state.discovery));
         b.lastChild.replaceWith(el("span", "switch"));
         list.append(b);
-        list.append(nativeRow("Add console", "add", () => native("add")));
+        if (hostOffers("add")) list.append(nativeRow("Add console", "add", () => native("add")));
         if (state.hosts.length > 1)
             list.append(
                 nativeRow("Connection routes", "routes", () =>
                     route("routes", "route-" + currentHost().id),
                 ),
             );
-        if (host?.registered)
+        if (host?.registered && hostOffers("pin"))
             list.append(nativeRow("Console login PIN", "pin", () => send("pin", { id: host.id })));
         if (host?.registered && host.route !== "PlayStation Network")
             list.append(nativeRow("Wake console", "wake", () => send("wake", { id: host.id })));
@@ -668,7 +687,8 @@ function section() {
                     () => send("remove", { id: host.id }),
                 ),
             );
-        list.append(nativeRow("Manage paired and hidden consoles", "manage", () => native("consoles")));
+        if (hostOffers("consoles"))
+            list.append(nativeRow("Manage paired and hidden consoles", "manage", () => native("consoles")));
     }
     const lead = [
         "videoPreset",
@@ -766,16 +786,16 @@ function section() {
         more.setAttribute("aria-expanded", String(expandedPicture));
         list.append(more);
     }
-    if (group === "Input")
-        list.append(
-            nativeRow("Keyboard bindings", "keys", () => native("keys")),
-            nativeRow("Controller bindings", "controllers", () => native("controllers")),
-        );
-    if (group === "General")
-        list.append(
-            nativeRow("Profiles", "profiles", () => native("profiles")),
-            nativeRow("Account, import and export", "config", () => native("config")),
-        );
+    if (group === "Input") {
+        if (hostOffers("keys")) list.append(nativeRow("Keyboard bindings", "keys", () => native("keys")));
+        if (hostOffers("controllers"))
+            list.append(nativeRow("Controller bindings", "controllers", () => native("controllers")));
+    }
+    if (group === "General") {
+        if (hostOffers("profiles")) list.append(nativeRow("Profiles", "profiles", () => native("profiles")));
+        if (hostOffers("config"))
+            list.append(nativeRow("Account, import and export", "config", () => native("config")));
+    }
     main.append(aside);
     if (group === "Picture") layout.append(sampleCard());
     else {
@@ -1084,7 +1104,8 @@ function live() {
 }
 
 let draft = {},
-    draftId = "";
+    draftId = "",
+    formOpener = "";
 function formPage() {
     const f = state.form,
         fields = f.fields || [],
@@ -1175,7 +1196,9 @@ function render() {
             ? [active.selectionStart, active.selectionEnd]
             : null;
     const screenChange = lastScreen !== state.screen;
+    let returnFocus = "";
     if (screenChange) {
+        if (state.screen === "form") formOpener = previous || "";
         if (state.screen === "picture") {
             liveTab = "detail";
             liveHistory = [];
@@ -1187,6 +1210,7 @@ function render() {
         if (lastScreen === "form") {
             draft = {};
             draftId = "";
+            returnFocus = formOpener;
         }
         lastScreen = state.screen;
     }
@@ -1204,7 +1228,7 @@ function render() {
         .querySelector("#settings-nav")
         .setAttribute("aria-current", page === "settings" ? "page" : "false");
     const shortcuts = [state.pictureShortcut, state.menuShortcut].filter(Boolean);
-    document.querySelector("#foot span").textContent = "Live picture · " + shortcuts.join(" or ");
+    document.querySelector("#foot span").textContent = shortcuts.length ? "Live picture · " + shortcuts.join(" or ") : "";
     main.replaceChildren();
     if (state.screen === "form") formPage();
     else if (state.screen === "picture") live();
@@ -1238,7 +1262,7 @@ function render() {
         main.scrollTop = panelScroll;
         main.querySelector(".dock-body").scrollTop = liveScroll;
     }
-    const target = pendingFocus || (screenChange ? "" : previous) || nativeReturnFocus || fallback;
+    const target = pendingFocus || (screenChange ? returnFocus : previous) || nativeReturnFocus || fallback;
     if (!focusKey(target)) {
         const opposite = { "detail-more": "detail-less", "detail-less": "detail-more" }[target];
         if (!opposite || !focusKey(opposite)) focusKey(fallback);
@@ -1373,6 +1397,9 @@ window.tvNavigate = function (key, input = "directional") {
         y = box.y + box.height / 2;
     let best = null,
         score = Infinity;
+    // A form's fields span its other controls, so nearness to a middle would skip fields and
+    // prefer Cancel: among the controls directly above or below, take the closest row's first.
+    const stacked = !horizontal && cur.closest("form");
     for (const other of controls) {
         if (other === cur) continue;
         const r = other.getBoundingClientRect(),
@@ -1383,7 +1410,8 @@ window.tvNavigate = function (key, input = "directional") {
         const gap = horizontal
             ? Math.max(0, box.top - r.bottom, r.top - box.bottom)
             : Math.max(0, box.left - r.right, r.left - box.right);
-        const distance = forward + Math.abs(horizontal ? dy : dx) * 0.55 + gap * 6;
+        const aside = stacked && !gap ? 0 : horizontal ? dy : dx;
+        const distance = forward + Math.abs(aside) * 0.55 + gap * 6;
         if (distance < score) {
             score = distance;
             best = other;
@@ -1454,6 +1482,9 @@ new ResizeObserver(() => {
 }).observe(main);
 if (window.webkit?.messageHandlers?.chiaki) {
     postMessage = (message) => window.webkit.messageHandlers.chiaki.postMessage(message);
+    send("ready");
+} else if (window.ChiakiAndroid) {
+    postMessage = (message) => window.ChiakiAndroid.post(JSON.stringify(message));
     send("ready");
 } else if (window.qt?.webChannelTransport) {
     new QWebChannel(qt.webChannelTransport, (channel) => {

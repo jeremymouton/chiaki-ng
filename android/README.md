@@ -1,6 +1,6 @@
 # Building ChiakiVibe TV
 
-The project has a sideloadable Android TV build for ARM devices, including Chromecast with Google TV. It uses the native Android interface and Android hardware video decoding. The desktop interface, frame-generation controls, and RTX Video are desktop features.
+The project has a sideloadable Android TV build for ARM devices, including Chromecast with Google TV. It shows the Chiaki TV menu from `gui/src/tv` in a WebView and plays the stream with Android hardware video decoding. Picture settings, frame-generation controls, and RTX Video are desktop features.
 
 Install JDK 17, Python 3 with the `protobuf` package, `protoc`, Perl, and Make. Use Android Studio's SDK Manager or `sdkmanager` to install Android SDK Platform 35, Build Tools 34.0.0, NDK 28.2.13676358, and CMake 3.22.1. Set `ANDROID_HOME` to that SDK.
 

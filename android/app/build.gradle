@@ -19,6 +19,20 @@ def chiakiVersionPatch = grepVersionComponent(rootCMakeListsContent, "CHIAKI_VER
 def chiakiVersion = "$chiakiVersionMajor.$chiakiVersionMinor.$chiakiVersionPatch"
 println("Determined Chiaki Version: $chiakiVersion")
 
+// The Android TV menu is the desktop page in gui/src/tv, packaged unchanged.
+def tvMenuAssets = layout.buildDirectory.dir("generated/tvMenuAssets").get().asFile
+def syncTvMenuAssets = tasks.register("syncTvMenuAssets", Sync) {
+    from("../../gui/src/tv") {
+        include "index.html", "menu.js", "settings.json", "build.css",
+                "assets/film.webp", "assets/dm-sans.ttf", "assets/DM-Sans-LICENSE.txt", "assets/CREDITS.txt"
+    }
+    into new File(tvMenuAssets, "tv")
+}
+tasks.configureEach {
+    if(it.name == "mergeVibeTvAssets")
+        it.dependsOn(syncTvMenuAssets)
+}
+
 android {
     namespace "com.metallic.chiaki"
     compileSdk 35
@@ -95,6 +109,8 @@ android {
             }
         }
     }
+
+    sourceSets.vibeTv.assets.srcDir(tvMenuAssets)
 
     Properties properties = new Properties()
     def propertiesFile = file("../local.properties")
