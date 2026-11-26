@@ -188,8 +188,16 @@ class TvMenuActivity: ComponentActivity()
 		val host = hosts.firstOrNull { it.routeId == message.optString("id") }
 		when(action)
 		{
-			"setting" -> writeSetting(preferences, message.optString("key"), message.opt("value"))
-			"discovery" -> viewModel.discoveryManager.active = !viewModel.discoveryManager.active
+			"setting" ->
+			{
+				writeSetting(preferences, message.optString("key"), message.opt("value"))
+				push()
+			}
+			"discovery" ->
+			{
+				viewModel.discoveryManager.active = !viewModel.discoveryManager.active
+				push()
+			}
 			"quit" -> finish()
 			"connect" -> host?.let(::connect)
 			"wake" -> host?.let {
@@ -202,7 +210,6 @@ class TvMenuActivity: ComponentActivity()
 					showForm(addConsoleForm(viewModel.database.registeredHostDao().getAll().first()))
 				}
 		}
-		push()
 	}
 
 	private fun submitForm(button: String, fields: JSONObject)

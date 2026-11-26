@@ -48,13 +48,17 @@ fun settingValues(preferences: Preferences): JSONObject
 		.put("rumbleEnabled", preferences.rumbleEnabled)
 		.put("motionEnabled", preferences.motionEnabled)
 		.put("logVerbose", preferences.logVerbose)
+	val resolution = Preferences.resolutionAll.indexOf(preferences.resolution) + 1
+	val fps = preferences.fps.value.toInt()
+	val bitrate = preferences.bitrate ?: 0
+	val codec = Preferences.codecAll.indexOf(preferences.codec)
 	for(profile in streamProfiles)
 	{
-		values.put("resolution$profile", Preferences.resolutionAll.indexOf(preferences.resolution) + 1)
-		values.put("fps$profile", preferences.fps.value.toInt())
-		values.put("bitrate$profile", preferences.bitrate ?: 0)
+		values.put("resolution$profile", resolution)
+		values.put("fps$profile", fps)
+		values.put("bitrate$profile", bitrate)
 		if(profile.endsWith("PS5"))
-			values.put("codec$profile", Preferences.codecAll.indexOf(preferences.codec))
+			values.put("codec$profile", codec)
 	}
 	return values
 }
