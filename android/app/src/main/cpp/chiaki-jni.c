@@ -11,6 +11,7 @@
 #include <chiaki/regist.h>
 #include <chiaki/remote/holepunch.h>
 
+#include <stdlib.h>
 #include <string.h>
 #include <linux/in.h>
 #include <linux/in6.h>
@@ -160,7 +161,54 @@ typedef struct android_chiaki_session_t
 	AndroidChiakiVideoDecoder video_decoder;
 	AndroidChiakiAudioDecoder audio_decoder;
 	void *audio_output;
+
+	unsigned int haptics_frames;
+	uint32_t haptics_strength_sum;
+	uint8_t rumble_sent;
 } AndroidChiakiSession;
+
+// PS5 games send their rumble only as DualSense haptics audio, so it is turned into rumble
+// the way the desktop client does at its default intensity: the mean absolute sample times
+// two, over three 10 ms frames, with near-silence dropped.
+#define HAPTICS_FRAMES_PER_RUMBLE 3
+#define HAPTICS_MIN_STRENGTH 100
+
+static void android_chiaki_haptics_frame_cb(uint8_t *buf, size_t buf_size, void *user)
+{
+	AndroidChiakiSession *session = user;
+	const size_t sample_size = 2 * sizeof(int16_t);
+	size_t count = buf_size / sample_size;
+	if(!count)
+		return;
+	uint32_t sum_left = 0, sum_right = 0;
+	for(size_t i = 0; i < count; i++)
+	{
+		int16_t left, right;
+		memcpy(&left, buf + i * sample_size, sizeof(left));
+		memcpy(&right, buf + i * sample_size + sizeof(left), sizeof(right));
+		sum_left += abs(left) * 2;
+		sum_right += abs(right) * 2;
+	}
+	uint32_t strength = (sum_left > sum_right ? sum_left : sum_right) / count;
+	session->haptics_strength_sum += strength > HAPTICS_MIN_STRENGTH ? strength : 0;
+	if(++session->haptics_frames < HAPTICS_FRAMES_PER_RUMBLE)
+		return;
+	uint32_t mean = session->haptics_strength_sum / HAPTICS_FRAMES_PER_RUMBLE;
+	session->haptics_frames = 0;
+	session->haptics_strength_sum = 0;
+
+	uint8_t amplitude = mean >= UINT16_MAX ? UINT8_MAX : (uint8_t)(mean / 257);
+	if(mean > 0 && amplitude == 0)
+		amplitude = 1;
+	if(amplitude == session->rumble_sent)
+		return;
+	session->rumble_sent = amplitude;
+
+	JNIEnv *env = attach_thread_jni();
+	if(!env)
+		return;
+	E->CallVoidMethod(env, session->java_session, session->java_session_event_rumble_meth, (jint)amplitude, (jint)amplitude);
+}
 
 static void android_chiaki_event_cb(ChiakiEvent *event, void *user)
 {
@@ -272,6 +320,7 @@ JNIEXPORT void JNICALL JNI_FCN(sessionCreate)(JNIEnv *env, jobject obj, jobject 
 	connect_info.video_profile.codec = (ChiakiCodec)target_value;
 
 	connect_info.video_profile_auto_downgrade = true;
+	connect_info.enable_dualsense = true;
 
 	session = CHIAKI_NEW(AndroidChiakiSession);
 	if(!session)
@@ -353,6 +402,11 @@ JNIEXPORT void JNICALL JNI_FCN(sessionCreate)(JNIEnv *env, jobject obj, jobject 
 	ChiakiAudioSink audio_sink;
 	android_chiaki_audio_decoder_get_sink(&session->audio_decoder, &audio_sink);
 	chiaki_session_set_audio_sink(&session->session, &audio_sink);
+
+	ChiakiAudioSink haptics_sink = { 0 };
+	haptics_sink.user = session;
+	haptics_sink.frame_cb = android_chiaki_haptics_frame_cb;
+	chiaki_session_set_haptics_sink(&session->session, &haptics_sink);
 
 beach:
 	if(!session && log)

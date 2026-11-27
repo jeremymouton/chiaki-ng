@@ -9,6 +9,7 @@ import android.graphics.Matrix
 import android.os.*
 import android.view.*
 import android.widget.EditText
+import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
@@ -35,7 +36,7 @@ import com.metallic.chiaki.touchcontrols.TouchpadOnlyFragment
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
-import kotlin.math.min
+import kotlin.math.max
 
 private sealed class DialogContents
 private object StreamQuitDialog: DialogContents()
@@ -130,18 +131,65 @@ class StreamActivity : AppCompatActivity()
 
 		if(Preferences(this).rumbleEnabled)
 		{
-			val vibrator = getSystemService(VIBRATOR_SERVICE) as Vibrator
+			val ownVibrator = getSystemService(VIBRATOR_SERVICE) as Vibrator
 			viewModel.session.rumbleState.observe(this, Observer {
-				val amplitude = min(255, (it.left.toInt() + it.right.toInt()) / 2)
-				vibrator.cancel()
-				if(amplitude == 0)
-					return@Observer
-				if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-					vibrator.vibrate(VibrationEffect.createOneShot(1000, amplitude))
-				else
-					vibrator.vibrate(1000)
+				rumble(ownVibrator, it.left.toInt(), it.right.toInt())
 			})
 		}
+	}
+
+	private fun rumble(ownVibrator: Vibrator, left: Int, right: Int)
+	{
+		// A TV has no vibrator of its own; the controllers do.
+		for(id in InputDevice.getDeviceIds())
+		{
+			val device = InputDevice.getDevice(id) ?: continue
+			if(device.sources and InputDevice.SOURCE_GAMEPAD != InputDevice.SOURCE_GAMEPAD)
+				continue
+			if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+				rumbleMotors(device.vibratorManager, left, right)
+			else
+				vibrate(device.vibrator, max(left, right))
+		}
+		vibrate(ownVibrator, max(left, right))
+	}
+
+	/** The PS5 drives the heavy left and light right motor separately; controllers list them in that order. */
+	@RequiresApi(Build.VERSION_CODES.S)
+	private fun rumbleMotors(manager: VibratorManager, left: Int, right: Int)
+	{
+		val ids = manager.vibratorIds
+		if(ids.isEmpty())
+			return
+		if(left == 0 && right == 0)
+		{
+			manager.cancel()
+			return
+		}
+		val combined = CombinedVibration.startParallel()
+		if(ids.size >= 2)
+		{
+			if(left > 0)
+				combined.addVibrator(ids[0], VibrationEffect.createOneShot(1000, left))
+			if(right > 0)
+				combined.addVibrator(ids[1], VibrationEffect.createOneShot(1000, right))
+		}
+		else
+			combined.addVibrator(ids[0], VibrationEffect.createOneShot(1000, max(left, right)))
+		manager.vibrate(combined.combine())
+	}
+
+	private fun vibrate(vibrator: Vibrator, amplitude: Int)
+	{
+		if(!vibrator.hasVibrator())
+			return
+		vibrator.cancel()
+		if(amplitude == 0)
+			return
+		if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+			vibrator.vibrate(VibrationEffect.createOneShot(1000, amplitude))
+		else
+			vibrator.vibrate(1000)
 	}
 
 	private var controlsJob: Job? = null
