@@ -665,7 +665,9 @@ function comparisonControls(foot, sample) {
     const actions = el("div", "actions");
     const toggle = button("Compare", "split", "soft", () => {
         pendingFocus = enabled ? "split" : "divider";
-        change(enabled ? -1 : 50);
+        // The panel covers the left half of the picture, so the divider starts in the middle of
+        // the half that shows.
+        change(enabled ? -1 : 75);
     });
     toggle.setAttribute("aria-label", "Compare filters");
     toggle.title = enabled ? "Turn off filter comparison" : "Compare original and filtered picture";
@@ -1025,8 +1027,9 @@ function shoulder(step) {
     if (state.screen === "form" || page()) return;
     if (!live()) {
         const names = available();
-        const next = names[(names.indexOf(section) + step + names.length) % names.length];
-        selectSection(next, rail.contains(document.activeElement) ? "" : next === "Play" ? "connect" : " ");
+        const inRail = rail.contains(document.activeElement);
+        selectSection(names[(names.indexOf(section) + step + names.length) % names.length]);
+        if (!inRail) focusKey(paneDefault());
         return;
     }
     const id = liveSection === "Picture" ? "trial" : liveSection === "Motion" ? "frameMethod" : "";
