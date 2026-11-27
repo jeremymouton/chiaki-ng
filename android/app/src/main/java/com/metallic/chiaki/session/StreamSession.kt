@@ -9,6 +9,7 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import com.metallic.chiaki.common.LogManager
 import com.metallic.chiaki.lib.*
+import com.metallic.chiaki.stream.FsrRenderer
 
 sealed class StreamState
 object StreamStateIdle: StreamState()
@@ -30,6 +31,7 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 
 	private var surfaceTexture: SurfaceTexture? = null
 	private var surface: Surface? = null
+	private var fsrRenderer: FsrRenderer? = null
 
 	init
 	{
@@ -93,14 +95,31 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 		}
 	}
 
-	fun attachToSurfaceView(surfaceView: SurfaceView)
+	/** With [fsrSharpness] set, frames reach the view through [FsrRenderer] instead of directly. */
+	fun attachToSurfaceView(surfaceView: SurfaceView, fsrSharpness: Int?)
 	{
 		surfaceView.holder.addCallback(object: SurfaceHolder.Callback {
 			override fun surfaceCreated(holder: SurfaceHolder) { }
 
 			override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int)
 			{
-				val surface = holder.surface
+				fsrRenderer?.let {
+					it.resize(width, height)
+					return
+				}
+				val surface = fsrSharpness?.let { sharpness ->
+					try
+					{
+						FsrRenderer(surfaceView.context.assets, holder.surface, width, height, sharpness)
+							.also { fsrRenderer = it }
+							.input
+					}
+					catch(e: Exception)
+					{
+						Log.e("StreamSession", "FSR sharpening unavailable, drawing the stream directly", e)
+						null
+					}
+				} ?: holder.surface
 				this@StreamSession.surface = surface
 				session?.setSurface(surface)
 			}
@@ -109,6 +128,8 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 			{
 				this@StreamSession.surface = null
 				session?.setSurface(null)
+				fsrRenderer?.release()
+				fsrRenderer = null
 			}
 		})
 	}

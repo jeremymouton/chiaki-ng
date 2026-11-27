@@ -3,5 +3,7 @@
     "codecRemotePS5": {"label": "Video codec", "group": "Stream", "options": [{"value": 0, "label": "H.264"}, {"value": 1, "label": "H.265"}]},
     "swapCrossMoon": {"label": "Swap Cross and Circle", "group": "Input", "toggle": true},
     "rumbleEnabled": {"label": "Rumble", "group": "Input", "toggle": true},
-    "motionEnabled": {"label": "Motion sensors", "group": "Input", "toggle": true}
+    "motionEnabled": {"label": "Motion sensors", "group": "Input", "toggle": true},
+    "fsrSharpening": {"label": "FSR sharpening", "group": "Picture", "toggle": true, "help": "Sharpens fine detail with AMD FSR's RCAS pass. Applies to 30 fps streams, from the next one."},
+    "fsrSharpness": {"label": "Sharpness", "group": "Picture", "min": 0, "max": 100, "step": 5, "requires": {"fsrSharpening": true}}
 }

@@ -25,6 +25,7 @@ import com.metallic.chiaki.R
 import com.metallic.chiaki.common.Preferences
 import com.metallic.chiaki.common.ext.viewModelFactory
 import com.metallic.chiaki.databinding.ActivityStreamBinding
+import com.metallic.chiaki.lib.Codec
 import com.metallic.chiaki.lib.ConnectInfo
 import com.metallic.chiaki.lib.ConnectVideoProfile
 import com.metallic.chiaki.session.*
@@ -116,7 +117,14 @@ class StreamActivity : AppCompatActivity()
 		}
 
 		//viewModel.session.attachToTextureView(textureView)
-		viewModel.session.attachToSurfaceView(binding.surfaceView)
+		val preferences = Preferences(this)
+		// At 60 fps the Chromecast's GPU can't fit sharpening and SurfaceFlinger's composition
+		// together: 50 frames drawn per second, 27 shown.
+		val videoProfile = viewModel.session.connectInfo.videoProfile
+		val fsrSharpness = preferences.fsrSharpness.takeIf {
+			preferences.fsrSharpening && videoProfile.maxFPS <= 30 && videoProfile.codec != Codec.CODEC_H265_HDR
+		}
+		viewModel.session.attachToSurfaceView(binding.surfaceView, fsrSharpness)
 		viewModel.session.state.observe(this, Observer { this.stateChanged(it) })
 		adjustStreamViewAspect()
 

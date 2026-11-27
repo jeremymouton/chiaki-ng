@@ -47,6 +47,8 @@ fun settingValues(preferences: Preferences): JSONObject
 		.put("swapCrossMoon", preferences.swapCrossMoon)
 		.put("rumbleEnabled", preferences.rumbleEnabled)
 		.put("motionEnabled", preferences.motionEnabled)
+		.put("fsrSharpening", preferences.fsrSharpening)
+		.put("fsrSharpness", preferences.fsrSharpness)
 		.put("logVerbose", preferences.logVerbose)
 	val resolution = Preferences.resolutionAll.indexOf(preferences.resolution) + 1
 	val fps = preferences.fps.value.toInt()
@@ -70,6 +72,8 @@ fun writeSetting(preferences: Preferences, key: String, value: Any?)
 		key == "swapCrossMoon" -> preferences.swapCrossMoon = value as? Boolean ?: return
 		key == "rumbleEnabled" -> preferences.rumbleEnabled = value as? Boolean ?: return
 		key == "motionEnabled" -> preferences.motionEnabled = value as? Boolean ?: return
+		key == "fsrSharpening" -> preferences.fsrSharpening = value as? Boolean ?: return
+		key == "fsrSharpness" -> preferences.fsrSharpness = (value as? Number ?: return).toInt()
 		key == "logVerbose" -> preferences.logVerbose = value as? Boolean ?: return
 		key.startsWith("resolution") ->
 			preferences.resolution = Preferences.resolutionAll.getOrNull((value as? Int ?: return) - 1) ?: return

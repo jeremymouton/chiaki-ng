@@ -87,6 +87,17 @@ class Preferences(context: Context)
 		get() = sharedPreferences.getBoolean(motionEnabledKey, true)
 		set(value) { sharedPreferences.edit().putBoolean(motionEnabledKey, value).apply() }
 
+	val fsrSharpeningKey get() = resources.getString(R.string.preferences_fsr_sharpening_key)
+	var fsrSharpening
+		get() = sharedPreferences.getBoolean(fsrSharpeningKey, false)
+		set(value) { sharedPreferences.edit().putBoolean(fsrSharpeningKey, value).apply() }
+
+	val fsrSharpnessKey get() = resources.getString(R.string.preferences_fsr_sharpness_key)
+	/** Percent, 0 to 100. */
+	var fsrSharpness
+		get() = sharedPreferences.getInt(fsrSharpnessKey, 80)
+		set(value) { sharedPreferences.edit().putInt(fsrSharpnessKey, value.coerceIn(0, 100)).apply() }
+
 	val buttonHapticEnabledKey get() = resources.getString(R.string.preferences_button_haptic_enabled_key)
 	var buttonHapticEnabled
 		get() = sharedPreferences.getBoolean(buttonHapticEnabledKey, true)
