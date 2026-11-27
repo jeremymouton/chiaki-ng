@@ -3265,8 +3265,9 @@ void QmlMainWindow::setSettings(Settings *new_settings)
 
 void QmlMainWindow::showLauncherWindow()
 {
-    // Steam Deck game mode letterboxes a 16:9 window on its 16:10 screen.
-    if (qEnvironmentVariable("XDG_CURRENT_DESKTOP") == "gamescope") {
+    // Steam Deck game mode letterboxes a 16:9 window on its 16:10 screen, and Steam
+    // (SteamGameId) starts it on a TV or a stream, not a desktop.
+    if (qEnvironmentVariable("XDG_CURRENT_DESKTOP") == "gamescope" || qEnvironmentVariableIsSet("SteamGameId")) {
         resize(screen()->size());
         fullscreenTime();
         return;
