@@ -235,23 +235,22 @@ private:
         rates = tr("Stream %1 fps  ·  Generated %2 fps")
             .arg(rate(current.decoded - baseline.decoded)).arg(rate(current.generated - baseline.generated));
         int displayHz = owner->screen() ? qRound(owner->screen()->refreshRate()) : 0;
-        QString input;
+        generation.clear();
         const auto motion = owner->frameGenerationState();
         if (motion.value("display").toInt() > 0) displayHz = motion.value("display").toInt();
         const int target = motion.value("target").toInt();
         if (target) {
             const auto methods = motion.value("methods").toArray();
-            input += tr("\nFrame gen %1 fps · %2").arg(target).arg(methods.at(motion.value("method").toInt()).toString());
-            if (!motion.value("engine").toString().isEmpty()) input += " · " + motion.value("engine").toString();
+            generation += tr("\nFrame gen %1 fps · %2").arg(target).arg(methods.at(motion.value("method").toInt()).toString());
+            if (!motion.value("engine").toString().isEmpty()) generation += " · " + motion.value("engine").toString();
             const int limit = motion.value("rate").toInt();
-            if (!motion.value("status").toString().isEmpty()) input += "\n" + motion.value("status").toString();
-            else if (!limit) input += tr(" · Source frames");
-            else if (limit < target) input += tr(" · Capped at %1").arg(limit);
+            if (!motion.value("status").toString().isEmpty()) generation += "\n" + motion.value("status").toString();
+            else if (!limit) generation += tr(" · Source frames");
+            else if (limit < target) generation += tr(" · Capped at %1").arg(limit);
         } else if (!motion.isEmpty()) {
-            input += tr("\nFrame gen off");
+            generation += tr("\nFrame gen off");
         }
-        if (displayHz > 0) input += tr(" · %1 Hz display").arg(displayHz);
-        generation = input;
+        if (displayHz > 0) generation += tr(" · %1 Hz display").arg(displayHz);
         decoder->setText(backend->decoderDescription());
         baseline = current;
         updateNetwork();

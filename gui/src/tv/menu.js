@@ -4,6 +4,7 @@ const root = document.documentElement;
 const rail = document.querySelector("#rail");
 const pane = document.querySelector("#pane");
 const sampleFrame = document.querySelector("#sample-frame");
+const sampleHandle = document.querySelector("#sample-divider");
 const focusable = "button:not([disabled]),input:not([disabled])";
 // Sections are the catalog's groups; Input is shown as Controls.
 const sections = ["Play", "Picture", "Motion", "Stream", "Sound", "Input", "Consoles", "General"];
@@ -206,9 +207,11 @@ function options(key) {
         (o) => !(key.startsWith("codec") && state.values.rendererBackend === 1 && o.value === 2),
     );
 }
+function stepDigits(key) {
+    return (String(catalog[key].step).split(".")[1] || "").length;
+}
 function numericValue(key) {
-    const digits = (String(catalog[key].step).split(".")[1] || "").length;
-    return String(Number(state.values[key].toFixed(digits)));
+    return String(Number(state.values[key].toFixed(stepDigits(key))));
 }
 function valueLabel(key) {
     if (typeof state.values[key] === "number" && catalog[key].step) return numericValue(key);
@@ -317,12 +320,11 @@ function settingRow(key) {
     if (rule.toggle) return switchRow("set-" + key, rule.label, value, () => setValue(key, !value), rule.help);
     if (!rule.step || key.startsWith("bitrate")) return choiceRow(key);
     const detail = key === "pictureDetail";
-    const digits = (String(rule.step).split(".")[1] || "").length;
     // Left and right cross a long range in about twenty presses; the editor sets exact values.
     const step = detail ? 25 : Math.max(rule.step, Math.round((rule.max - rule.min) / 20 / rule.step) * rule.step);
     return stepRow("set-" + key, rule.label, value, numericValue(key) + (detail ? "%" : ""), {
         min: rule.min, max: rule.max, step, help: rule.help,
-        change: (next) => setValue(key, Number(next.toFixed(digits))),
+        change: (next) => setValue(key, Number(next.toFixed(stepDigits(key)))),
         select: () => open({ kind: "number", id: key }),
     });
 }
@@ -359,8 +361,7 @@ function advancedCategory(key) {
 
 function head(title, text) {
     const top = el("header", "pane-head");
-    const opened = page();
-    if (opened) {
+    if (page()) {
         const back = button("‹  Back", "back", "back", goBack);
         back.setAttribute("aria-label", "Back");
         top.append(back);
@@ -478,7 +479,6 @@ function liveDirty() {
 function livePane(name) {
     head(name);
     const rows = [];
-    const shoulders = state.controller ? "L1 / R1" : "[ / ]";
     if (name === "Picture") {
         rows.push(choiceRow("trial"),
             stepRow("detail", "Fine detail", state.trialDetail, state.trialDetail + "%",
@@ -496,7 +496,7 @@ function livePane(name) {
             rows.push(el("p", "note", `Stream ${state.source.width} × ${state.source.height} → Output ${state.output.width} × ${state.output.height}`));
     } else if (name === "Motion") {
         const method = choiceRow("frameMethod");
-        method.querySelector(".row-label").append(el("small", "tag", shoulders));
+        method.querySelector(".row-label").append(el("small", "tag", state.controller ? "L1 / R1" : "[ / ]"));
         rows.push(choiceRow("frameGeneration"), method, statsRow());
     } else {
         const volume = state.values.audioVolume;
@@ -625,7 +625,7 @@ function updateDivider(value, sample) {
     if (sample) {
         sampleFrame.style.setProperty("--split", Math.max(0, value) + "%");
         sampleFrame.querySelector(".sample-original").hidden = value < 0;
-        sampleFrame.querySelector("#sample-divider").hidden = value < 0;
+        sampleHandle.hidden = value < 0;
     }
 }
 function setSampleSplit(value) {
@@ -644,7 +644,6 @@ window.tvDivider = function (value) {
     if (changed) render();
     updateDivider(value, false);
 };
-const sampleHandle = document.querySelector("#sample-divider");
 function dragSample(event) {
     const bounds = sampleFrame.getBoundingClientRect();
     setSampleSplit(Math.max(0, Math.min(100, Math.round((100 * (event.clientX - bounds.left)) / bounds.width))));
@@ -720,10 +719,6 @@ function trialActions(actions, dirty, original, compareFn, undoFn, keepFn) {
     compare.setAttribute("aria-pressed", String(original));
     actions.append(compare, button("Undo", "undo", "soft", undoFn), button("Keep", "keep", "go small", keepFn));
 }
-function leaveSample(keep) {
-    if (keep) setValue("pictureDetail", sampleTrial);
-    goBack();
-}
 function samplePage(foot) {
     const saved = state.values.pictureDetail,
         dirty = sampleTrial !== saved;
@@ -755,7 +750,10 @@ function samplePage(foot) {
             sampleOriginal = false;
             render();
         },
-        () => leaveSample(true));
+        () => {
+            setValue("pictureDetail", sampleTrial);
+            goBack();
+        });
 }
 
 function drawRail() {
@@ -935,7 +933,11 @@ function render() {
         }
         lastScreen = state.screen;
     }
-    if (!available().includes(currentSection())) selectSectionQuietly();
+    if (!available().includes(currentSection())) {
+        if (live()) liveSection = "Picture";
+        else section = "Play";
+        pages = [];
+    }
     const sampling = state.screen === "home" && page()?.kind === "sample";
     if (!sampling && !sampleFrame.hidden) useSampleSource("");
     sampleFrame.hidden = !sampling;
@@ -966,11 +968,6 @@ function render() {
     if (pendingFocus || screenChange) document.activeElement?.scrollIntoView({ block: "nearest" });
     pendingFocus = "";
     nativeReturnFocus = "";
-}
-function selectSectionQuietly() {
-    if (live()) liveSection = "Picture";
-    else section = "Play";
-    pages = [];
 }
 
 window.tvUpdate = function (next) {
