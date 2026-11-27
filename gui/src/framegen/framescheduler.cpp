@@ -180,9 +180,11 @@ void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
     const qint64 offset = std::llround((frame.pts - originPts) * 1.e6);
     qint64 arrivalError = now - originUs - offset;
     if (previous
-        && (delta <= 0 || delta > .25 || arrivalError > 250000 || previous->format != current->format
+        && (delta <= 0 || delta > .25 || previous->format != current->format
             || previous->width != current->width || previous->height != current->height))
         reset();
+    const qint64 sinceArrivalUs = now - lastArrivalUs;
+    lastArrivalUs = now;
     if (!previous) {
         originPts = previousPts = frame.pts;
         originUs = now;
@@ -191,12 +193,11 @@ void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
         deliver();
         return;
     }
-    // Follow the late edge of arrival jitter, so generated frames rarely miss their slot, and
-    // move the clock once for a frame later than the look-ahead instead of restarting.
-    if (arrivalError > presentationDelayUs())
-        originUs += arrivalError;
-    else if (arrivalError > 0)
-        originUs += std::min(arrivalError / 4, qint64(2000));
+    // Follow the late edge of arrival jitter, so generated frames rarely miss their slot. Frames a
+    // network stall held back arrive together; the clock moves with the time between arrivals, so
+    // they are shown late once and the frames after them are back on schedule.
+    if (arrivalError > 0)
+        originUs += std::min({ arrivalError / 4, qint64(2000), sinceArrivalUs / 8 });
     else
         originUs += std::max(arrivalError / 16, qint64(-500));
 
