@@ -964,6 +964,17 @@ static void takion_data_drop(uint64_t seq_num, void *elem_user, void *cb_user)
 	free(entry);
 }
 
+/**
+ * Once data packets are authenticated, data far past a gap means the console gave up on the gap,
+ * so the queue moves on instead of dropping that data, and gaps are skipped after a timeout.
+ * Before that, a spoofed packet could make the queue skip real handshake data.
+ */
+static void takion_data_queue_trust(ChiakiTakion *takion)
+{
+	takion->data_queue_trusted = true;
+	chiaki_reorder_queue_set_drop_strategy(&takion->data_queue, CHIAKI_REORDER_QUEUE_DROP_STRATEGY_BEGIN);
+}
+
 static void takion_av_drop(uint64_t seq_num, void *elem_user, void *cb_user)
 {
 	ChiakiTakion *takion = cb_user;
@@ -1114,9 +1125,8 @@ static void *takion_thread_func(void *user)
 		goto beach;
 
 	chiaki_reorder_queue_set_drop_cb(&takion->data_queue, takion_data_drop, takion);
-	// Data far past a gap means the console gave up on the gap, so the queue moves on instead of dropping it.
-	chiaki_reorder_queue_set_drop_strategy(&takion->data_queue, CHIAKI_REORDER_QUEUE_DROP_STRATEGY_BEGIN);
 	takion->data_gap_since_ms = 0;
+	takion->data_queue_trusted = false;
 
 	// The send buffer size MUST be consistent with the acked seqnums array size in takion_handle_packet_message_data_ack()
 	if(chiaki_takion_send_buffer_init(&takion->send_buffer, takion, CHIAKI_TAKION_SEND_BUFFER_SIZE) != CHIAKI_ERR_SUCCESS)
@@ -1134,6 +1144,8 @@ static void *takion_thread_func(void *user)
 	}
 
 	bool crypt_available = takion->gkcrypt_remote ? true : false;
+	if(crypt_available)
+		takion_data_queue_trust(takion);
 
 	while(true)
 	{
@@ -1156,7 +1168,7 @@ static void *takion_thread_func(void *user)
 					chiaki_reorder_queue_drop(&takion->data_queue, i);
 				}
 			}
-
+			takion_data_queue_trust(takion);
 		}
 
 		if(takion->postponed_packets && takion->gkcrypt_remote)
@@ -1498,6 +1510,8 @@ static void takion_handle_packet_message_data(ChiakiTakion *takion, uint8_t *pac
 
 	chiaki_reorder_queue_push(&takion->data_queue, seq_num, entry);
 	bool delivered = takion_flush_data_queue(takion);
+	if(!takion->data_queue_trusted)
+		return;
 	uint64_t skipped = chiaki_takion_data_queue_skip_abandoned(&takion->data_queue, &takion->data_gap_since_ms,
 			delivered, chiaki_time_now_monotonic_ms());
 	if(skipped)

@@ -154,6 +154,7 @@ typedef struct chiaki_takion_t
 
 	ChiakiReorderQueue data_queue;
 	uint64_t data_gap_since_ms; // when data_queue began waiting on missing data, 0 while it isn't
+	bool data_queue_trusted; // data packets are authenticated, so data_queue may skip gaps
 	ChiakiReorderQueue video_queue;
 	bool video_queue_initialized;
 	int64_t video_queue_head_wait_start_us;
