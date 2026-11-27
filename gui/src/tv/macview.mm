@@ -77,6 +77,7 @@ class MacTvView final : public TvView {
     ChiakiPictureButton* corner;
     NSMenuItem* streamMenu;
     NSMenuItem* pictureItem;
+    NSTimer* snapshots = nil;
 
 public:
     MacTvView(QmlMainWindow* window, TvMenu* owner)
@@ -93,6 +94,20 @@ public:
         view.navigationDelegate = handler;
         view.hidden = YES;
         [parent addSubview:view];
+        // CHIAKI_TV_SNAPSHOT=<png path> saves the visible menu once a second, for checks from a
+        // shell that macOS does not let capture the screen.
+        if (const QByteArray path = qgetenv("CHIAKI_TV_SNAPSHOT"); !path.isEmpty()) {
+            NSString* file = [NSString stringWithUTF8String:path.constData()];
+            WKWebView* web = view;
+            snapshots = [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer*) {
+                if (web.hidden)
+                    return;
+                [web takeSnapshotWithConfiguration:nil completionHandler:^(NSImage* image, NSError*) {
+                    auto rep = [[NSBitmapImageRep alloc] initWithData:image.TIFFRepresentation];
+                    [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:file atomically:YES];
+                }];
+            }];
+        }
         corner = [ChiakiPictureButton
             buttonWithTitle:NSLocalizedString(@"Live picture", nil)
                       image:[NSImage imageWithSystemSymbolName:@"slider.horizontal.3" accessibilityDescription:nil]
@@ -131,6 +146,7 @@ public:
     {
         handler.owner = nullptr;
         handler.window = nullptr;
+        [snapshots invalidate];
         [streamMenu.menu removeItem:streamMenu];
         [corner removeFromSuperview];
         view.navigationDelegate = nil;
