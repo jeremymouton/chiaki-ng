@@ -366,7 +366,10 @@ class TvMenuActivity: ComponentActivity()
 					}
 				}
 			}
-			catch(e: PsnSignInRequired) { "Your PSN sign-in has expired. Sign in again." }
+			catch(e: PsnSignInRequired)
+			{
+				if(code != null) "PSN didn't accept the sign-in. Sign in again." else "Your PSN sign-in has expired. Sign in again."
+			}
 			catch(e: IOException) { "Couldn't reach PSN. Check this TV's internet connection, then try again." }
 			catch(e: JSONException) { "PSN sent an answer this app doesn't understand. Try again later." }
 			showForm(registerChoiceForm(host, psn.signedIn, error), host)

@@ -143,7 +143,8 @@ class PsnAccount(private val context: Context)
 		val file = File(context.noBackupFilesDir, "ca-certificates.pem")
 		val store = KeyStore.getInstance("AndroidCAStore").apply { load(null) }
 		file.bufferedWriter().use { out ->
-			for(alias in store.aliases())
+			// Only the system roots, as Android's own HTTPS trusts by default; user-added CAs are left out.
+			for(alias in store.aliases().asSequence().filter { it.startsWith("system:") })
 			{
 				out.write("-----BEGIN CERTIFICATE-----\n")
 				out.write(Base64.encodeToString(store.getCertificate(alias).encoded, Base64.DEFAULT))

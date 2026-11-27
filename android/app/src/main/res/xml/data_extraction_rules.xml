@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- PSN tokens stay on the device they were issued to. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="psn.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="psn.xml" />
+    </device-transfer>
+</data-extraction-rules>
