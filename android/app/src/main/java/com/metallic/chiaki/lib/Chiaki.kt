@@ -99,6 +99,9 @@ private class ChiakiNative
 		@JvmStatic external fun registStart(result: CreateResult, registInfo: RegistInfo, javaLog: ChiakiLog, javaRegist: Regist)
 		@JvmStatic external fun registStop(ptr: Long)
 		@JvmStatic external fun registFree(ptr: Long)
+		@JvmStatic external fun psnRegistStart(result: CreateResult, token: String, duid: ByteArray, accountId: ByteArray, javaLog: ChiakiLog, javaRegist: Regist)
+		@JvmStatic external fun psnCaFile(path: String)
+		@JvmStatic external fun psnDevices(token: String): Array<PsnDevice>?
 	}
 }
 
@@ -496,18 +499,25 @@ object RegistEventCanceled: RegistEvent()
 object RegistEventFailed: RegistEvent()
 class RegistEventSuccess(val host: RegistHost): RegistEvent()
 
-class Regist(
-	info: RegistInfo,
-	log: ChiakiLog,
-	val callback: (RegistEvent) -> Unit
-)
+/** Registers with a console either on the local network with a link code, or through PSN with an access token. */
+class Regist private constructor(val callback: (RegistEvent) -> Unit)
 {
-	private var nativePtr: Long
+	private var nativePtr = 0L
 
-	init
+	constructor(info: RegistInfo, log: ChiakiLog, callback: (RegistEvent) -> Unit): this(callback)
+	{
+		start { ChiakiNative.registStart(it, info, log, this) }
+	}
+
+	constructor(info: PsnRegistInfo, log: ChiakiLog, callback: (RegistEvent) -> Unit): this(callback)
+	{
+		start { ChiakiNative.psnRegistStart(it, info.token, info.duid, info.accountId, log, this) }
+	}
+
+	private fun start(create: (ChiakiNative.CreateResult) -> Unit)
 	{
 		val result = ChiakiNative.CreateResult(0, 0)
-		ChiakiNative.registStart(result, info, log, this)
+		create(result)
 		val errorCode = ErrorCode(result.errorCode)
 		if(!errorCode.isSuccess)
 			throw CreateError(errorCode)
@@ -530,5 +540,20 @@ class Regist(
 	private fun event(event: RegistEvent)
 	{
 		callback(event)
+	}
+}
+
+class PsnRegistInfo(val token: String, val duid: ByteArray, val accountId: ByteArray)
+
+/** The PEM file of roots every native PSN request trusts. */
+fun setPsnCaFile(path: String) = ChiakiNative.psnCaFile(path)
+
+/** A PS5 on a PSN account, as PSN lists it for Remote Play. */
+class PsnDevice(val duid: ByteArray, val name: String, val remotePlayEnabled: Boolean)
+{
+	companion object
+	{
+		/** Blocks on the network; null when PSN could not be asked. */
+		fun list(token: String) = ChiakiNative.psnDevices(token)?.toList()
 	}
 }

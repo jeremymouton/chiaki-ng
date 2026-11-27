@@ -51,9 +51,11 @@ typedef struct {
 	void *user;
 	uint64_t deadline_ms;
 	CURL *connection;
+	// The CURLOPT_CAINFO set on the connection, which curl cannot report back; NULL for its built-in one.
+	const char *ca_file;
 } ChiakiAiaControl;
 
-void *chiaki_aia_trust_store(CURL *connection);
+void *chiaki_aia_trust_store(CURL *connection, const char *ca_file);
 void chiaki_aia_trust_store_free(void *store);
 bool chiaki_aia_verify_with_store(
 	const uint8_t *leaf_der, size_t leaf_len,

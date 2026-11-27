@@ -65,7 +65,7 @@ char *chiaki_aia_issuer_url(const uint8_t *cert_der, size_t cert_len)
 	return url;
 }
 
-void *chiaki_aia_trust_store(CURL *connection)
+void *chiaki_aia_trust_store(CURL *connection, const char *ca_file)
 {
 	if(!connection)
 		return NULL;
@@ -76,6 +76,8 @@ void *chiaki_aia_trust_store(CURL *connection)
 	if(curl_easy_getinfo(connection, CURLINFO_CAINFO, &file) != CURLE_OK ||
 		curl_easy_getinfo(connection, CURLINFO_CAPATH, &path) != CURLE_OK)
 		goto error;
+	if(ca_file)
+		file = ca_file;
 #ifdef _WIN32
 	const curl_version_info_data *version = curl_version_info(CURLVERSION_NOW);
 	if(version->ssl_version && strstr(version->ssl_version, "Schannel") && !file) {

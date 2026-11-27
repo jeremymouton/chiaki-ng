@@ -428,7 +428,7 @@ ChiakiErrorCode chiaki_aia_recover(
 	*pem_out = NULL;
 	if(pem_len_out)
 		*pem_len_out = 0;
-	void *store = chiaki_aia_trust_store(control ? control->connection : NULL);
+	void *store = control ? chiaki_aia_trust_store(control->connection, control->ca_file) : NULL;
 	if(!store) {
 		CHIAKI_LOGE(log, "aia: could not load the connection trust store");
 		return CHIAKI_ERR_INVALID_DATA;

@@ -459,12 +459,28 @@ static ChiakiErrorCode send_response_ps(Session *session, uint8_t *req, chiaki_s
 static ChiakiErrorCode send_responseto_ps(Session *session, uint8_t *req, chiaki_socket_t *sock,
     Candidate *candidate, struct sockaddr *addr, socklen_t len);
 
+static char *ca_file;
+
+CHIAKI_EXPORT void chiaki_holepunch_set_ca_file(const char *path)
+{
+    free(ca_file);
+    ca_file = strdup(path);
+}
+
+static CURL *psn_curl_init(void)
+{
+    CURL *curl = curl_easy_init();
+    if(curl && ca_file)
+        curl_easy_setopt(curl, CURLOPT_CAINFO, ca_file);
+    return curl;
+}
+
 CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_list_devices(
     const char* psn_oauth2_token, ChiakiHolepunchConsoleType console_type,
     ChiakiHolepunchDeviceInfo **devices, size_t *device_count,
     ChiakiLog *log)
 {
-    CURL *curl = curl_easy_init();
+    CURL *curl = psn_curl_init();
     if(!curl)
     {
         CHIAKI_LOGE(log, "Curl could not init");
@@ -1291,7 +1307,7 @@ static ChiakiErrorCode http_ps4_session_wakeup(Session *session)
         .size = 0,
     };
 
-    CURL *curl = curl_easy_init();
+    CURL *curl = psn_curl_init();
     if(!curl)
     {
         CHIAKI_LOGE(session->log, "Curl could not init");
@@ -1440,7 +1456,7 @@ static ChiakiErrorCode http_ps4_session_wakeup(Session *session)
         data2_base64,
         session->session_id);
 
-    curl = curl_easy_init();
+    curl = psn_curl_init();
     if(!curl)
     {
         CHIAKI_LOGE(session->log, "Curl could not init");
@@ -1974,7 +1990,7 @@ static ChiakiErrorCode get_websocket_fqdn(Session *session, char **fqdn)
         .size = 0,
     };
 
-    CURL *curl = curl_easy_init();
+    CURL *curl = psn_curl_init();
     if(!curl)
     {
         CHIAKI_LOGE(session->log, "Curl could not init");
@@ -2163,13 +2179,14 @@ static void* websocket_thread_func(void *user) {
         .canceled = websocket_recovery_canceled,
         .user = session,
         .deadline_ms = chiaki_time_now_monotonic_ms() + SESSION_CREATION_TIMEOUT_SEC * 1000,
+        .ca_file = ca_file,
     };
     chiaki_thread_set_affinity(CHIAKI_THREAD_NAME_HOLEPUNCH);
 
     char ws_url[128] = {0};
     snprintf(ws_url, sizeof(ws_url), "wss://%s/np/pushNotification", session->ws_fqdn);
 
-    CURL* curl = curl_easy_init();
+    CURL* curl = psn_curl_init();
     if(!curl)
     {
         CHIAKI_LOGE(session->log, "Curl could not init");
@@ -2247,8 +2264,8 @@ ws_connect_attempt:
             if(schannel_aia)
                 aia_blob = chiaki_aia_blob_take(&aia_blob_len);
             else {
-                const char *ca_path = NULL;
-                CURLcode ca_info_res = curl_easy_getinfo(curl, CURLINFO_CAINFO, &ca_path);
+                const char *ca_path = ca_file;
+                CURLcode ca_info_res = ca_path ? CURLE_OK : curl_easy_getinfo(curl, CURLINFO_CAINFO, &ca_path);
                 FILE *ca_file = ca_path ? fopen(ca_path, "rb") : NULL;
                 if(ca_info_res == CURLE_OK && (!ca_path || ca_file))
                     aia_blob = chiaki_aia_blob_with_ca(ca_file, &aia_blob_len);
@@ -3185,7 +3202,7 @@ static ChiakiErrorCode http_create_session(Session *session)
         .size = 0,
     };
 
-    CURL* curl = curl_easy_init();
+    CURL* curl = psn_curl_init();
     if(!curl)
     {
         free(response_data.data);
@@ -3311,7 +3328,7 @@ static ChiakiErrorCode http_check_session(Session *session, bool viewurl)
         .size = 0,
     };
 
-    CURL* curl = curl_easy_init();
+    CURL* curl = psn_curl_init();
     if(!curl)
     {
         free(response_data.data);
@@ -3430,7 +3447,7 @@ static ChiakiErrorCode http_start_session(Session *session)
         .size = 0,
     };
 
-    CURL *curl = curl_easy_init();
+    CURL *curl = psn_curl_init();
     if(!curl)
     {
         free(response_data.data);
@@ -3551,7 +3568,7 @@ static ChiakiErrorCode http_send_session_message(Session *session, SessionMessag
         session->console_type == CHIAKI_HOLEPUNCH_CONSOLE_TYPE_PS4 ? "PS4" : "PS5"
     );
     CHIAKI_LOGV(session->log, "Message to send: %s", msg_buf);
-    CURL *curl = curl_easy_init();
+    CURL *curl = psn_curl_init();
     if(!curl)
     {
         free(payload_str);
@@ -3632,7 +3649,7 @@ static ChiakiErrorCode deleteSession(Session *session)
     char url[128] = {0};
     snprintf(url, sizeof(url), delete_messsage_url_fmt, session->session_id);
 
-    CURL *curl = curl_easy_init();
+    CURL *curl = psn_curl_init();
     if(!curl)
     {
         free(response_data.data);
@@ -5986,7 +6003,7 @@ static ChiakiErrorCode get_stun_servers(Session *session)
 {
     ChiakiErrorCode err = CHIAKI_ERR_SUCCESS;
     const char STUN_HOSTS_URL[] = "https://raw.githubusercontent.com/pradt2/always-online-stun/master/valid_hosts.txt";
-    CURL *curl = curl_easy_init();
+    CURL *curl = psn_curl_init();
     if(!curl)
     {
         CHIAKI_LOGE(session->log, "Curl could not init");
@@ -6080,7 +6097,7 @@ static ChiakiErrorCode get_stun_servers(Session *session)
     curl_easy_cleanup(curl);
     curl = NULL;
     const char STUN_HOSTS_URL_IPV6[] = "https://raw.githubusercontent.com/pradt2/always-online-stun/master/valid_ipv6s.txt";
-    curl = curl_easy_init();
+    curl = psn_curl_init();
     if(!curl)
     {
         CHIAKI_LOGE(session->log, "Curl could not init");

@@ -83,6 +83,14 @@ typedef enum chiaki_holepunch_port_type_t
 
 
 /**
+ * Use a PEM file of trusted roots for every PSN request. Only for platforms where OpenSSL finds no
+ * system roots; call it once, before any other holepunch function.
+ *
+ * @param[in] path Path of the PEM file; the string is copied
+*/
+CHIAKI_EXPORT void chiaki_holepunch_set_ca_file(const char *path);
+
+/**
  * List devices associated with a PSN account that can be used for remote play.
  *
  * @param[in] psn_oauth2_token Valid PSN OAuth2 token, must have at least the `psn:clientapp` scope

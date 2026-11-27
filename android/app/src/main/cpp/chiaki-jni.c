@@ -9,6 +9,7 @@
 #include <chiaki/session.h>
 #include <chiaki/discoveryservice.h>
 #include <chiaki/regist.h>
+#include <chiaki/remote/holepunch.h>
 
 #include <string.h>
 #include <linux/in.h>
@@ -666,10 +667,26 @@ JNIEXPORT jint JNICALL JNI_FCN(discoveryServiceWakeup)(JNIEnv *env, jobject obj,
 }
 
 
+typedef struct android_chiaki_psn_regist_t
+{
+	ChiakiThread thread;
+	ChiakiMutex mutex;
+	bool stopped;
+	char *token;
+	uint8_t duid[32];
+	uint8_t account_id[CHIAKI_PSN_ACCOUNT_ID_SIZE];
+	ChiakiHolepunchSession holepunch;
+	ChiakiSession session;
+	bool session_started;
+	bool registered;
+	ChiakiRegisteredHost host;
+} AndroidChiakiPsnRegist;
+
 typedef struct android_chiaki_regist_t
 {
 	AndroidChiakiJNILog log;
 	ChiakiRegist regist;
+	AndroidChiakiPsnRegist *psn;
 
 	jobject java_regist;
 	jmethodID java_regist_event_meth;
@@ -744,16 +761,12 @@ static void android_chiaki_regist_fini_partial(JNIEnv *env, AndroidChiakiRegist 
 	E->DeleteGlobalRef(env, regist->java_regist_host_class);
 }
 
-JNIEXPORT void JNICALL JNI_FCN(registStart)(JNIEnv *env, jobject obj, jobject result, jobject regist_info_obj, jobject log_obj, jobject java_regist)
+static AndroidChiakiRegist *android_chiaki_regist_new(JNIEnv *env, jobject log_obj, jobject java_regist)
 {
-	jclass result_class = E->GetObjectClass(env, result);
-	ChiakiErrorCode err = CHIAKI_ERR_SUCCESS;
 	AndroidChiakiRegist *regist = CHIAKI_NEW(AndroidChiakiRegist);
 	if(!regist)
-	{
-		err = CHIAKI_ERR_MEMORY;
-		goto beach;
-	}
+		return NULL;
+	memset(regist, 0, sizeof(*regist));
 
 	android_chiaki_jni_log_init(&regist->log, env, log_obj);
 
@@ -780,6 +793,19 @@ JNIEXPORT void JNICALL JNI_FCN(registStart)(JNIEnv *env, jobject obj, jobject re
 			  "I" // rpKeyType: UInt
 			  "[B" // rpKey: ByteArray
 			  ")V");
+	return regist;
+}
+
+JNIEXPORT void JNICALL JNI_FCN(registStart)(JNIEnv *env, jobject obj, jobject result, jobject regist_info_obj, jobject log_obj, jobject java_regist)
+{
+	jclass result_class = E->GetObjectClass(env, result);
+	ChiakiErrorCode err = CHIAKI_ERR_SUCCESS;
+	AndroidChiakiRegist *regist = android_chiaki_regist_new(env, log_obj, java_regist);
+	if(!regist)
+	{
+		err = CHIAKI_ERR_MEMORY;
+		goto beach;
+	}
 
 	jclass regist_info_class = E->GetObjectClass(env, regist_info_obj);
 
@@ -821,16 +847,210 @@ beach:
 	E->SetLongField(env, result, E->GetFieldID(env, result_class, "ptr", "J"), (jlong)regist);
 }
 
+static void psn_regist_stop(AndroidChiakiPsnRegist *psn)
+{
+	chiaki_mutex_lock(&psn->mutex);
+	psn->stopped = true;
+	// Stopping with the websocket thread logs nothing; a log line here would detach the calling Java thread.
+	if(psn->holepunch && !psn->session_started)
+		chiaki_holepunch_main_thread_cancel(psn->holepunch, true);
+	if(psn->session_started)
+		chiaki_session_stop(&psn->session);
+	chiaki_mutex_unlock(&psn->mutex);
+}
+
+static void psn_regist_free(AndroidChiakiPsnRegist *psn)
+{
+	chiaki_mutex_fini(&psn->mutex);
+	free(psn->token);
+	free(psn);
+}
+
 JNIEXPORT void JNICALL JNI_FCN(registStop)(JNIEnv *env, jobject obj, jlong ptr)
 {
 	AndroidChiakiRegist *regist = (AndroidChiakiRegist *)ptr;
-	chiaki_regist_stop(&regist->regist);
+	if(regist->psn)
+		psn_regist_stop(regist->psn);
+	else
+		chiaki_regist_stop(&regist->regist);
 }
 
 JNIEXPORT void JNICALL JNI_FCN(registFree)(JNIEnv *env, jobject obj, jlong ptr)
 {
 	AndroidChiakiRegist *regist = (AndroidChiakiRegist *)ptr;
-	chiaki_regist_fini(&regist->regist);
+	if(regist->psn)
+	{
+		chiaki_thread_join(&regist->psn->thread, NULL);
+		psn_regist_free(regist->psn);
+	}
+	else
+		chiaki_regist_fini(&regist->regist);
 	android_chiaki_regist_fini_partial(env, regist);
 	free(regist);
+}
+
+static void psn_regist_session_event_cb(ChiakiEvent *event, void *user)
+{
+	AndroidChiakiPsnRegist *psn = user;
+	if(event->type != CHIAKI_EVENT_REGIST)
+		return;
+	psn->host = event->host;
+	psn->registered = true;
+}
+
+/** Connects to the console through PSN and registers with it, the way the desktop's automatic registration does. */
+static void *psn_regist_thread_func(void *user)
+{
+	AndroidChiakiRegist *regist = user;
+	AndroidChiakiPsnRegist *psn = regist->psn;
+	ChiakiLog *log = &regist->log.log;
+
+	ChiakiHolepunchSession holepunch = chiaki_holepunch_session_init(psn->token, log);
+	chiaki_mutex_lock(&psn->mutex);
+	psn->holepunch = holepunch;
+	ChiakiErrorCode err = !holepunch ? CHIAKI_ERR_MEMORY : psn->stopped ? CHIAKI_ERR_CANCELED : CHIAKI_ERR_SUCCESS;
+	chiaki_mutex_unlock(&psn->mutex);
+
+	// Once the holepunch session is set, stopping cancels whichever step below is running.
+	if(err == CHIAKI_ERR_SUCCESS)
+		err = chiaki_holepunch_upnp_discover(holepunch);
+	if(err == CHIAKI_ERR_SUCCESS)
+		err = chiaki_holepunch_session_create(holepunch);
+	if(err == CHIAKI_ERR_SUCCESS)
+		err = holepunch_session_create_offer(holepunch);
+	if(err == CHIAKI_ERR_SUCCESS)
+		err = chiaki_holepunch_session_start(holepunch, psn->duid, CHIAKI_HOLEPUNCH_CONSOLE_TYPE_PS5);
+	if(err == CHIAKI_ERR_SUCCESS)
+		err = chiaki_holepunch_session_punch_hole(holepunch, CHIAKI_HOLEPUNCH_PORT_TYPE_CTRL);
+	if(err != CHIAKI_ERR_SUCCESS)
+		CHIAKI_LOGE(log, "PSN connection to the console failed: %s", chiaki_error_string(err));
+
+	chiaki_mutex_lock(&psn->mutex);
+	if(err == CHIAKI_ERR_SUCCESS && !psn->stopped)
+	{
+		ChiakiConnectInfo connect_info = { 0 };
+		connect_info.ps5 = true;
+		connect_info.host = "";
+		connect_info.auto_regist = true;
+		connect_info.holepunch_session = holepunch;
+		connect_info.audio_video_disabled = CHIAKI_AUDIO_DISABLED | CHIAKI_VIDEO_DISABLED;
+		memcpy(connect_info.psn_account_id, psn->account_id, sizeof(psn->account_id));
+		// The session owns the holepunch session from here on, even when init fails.
+		err = chiaki_session_init(&psn->session, &connect_info, log);
+		holepunch = NULL;
+		if(err == CHIAKI_ERR_SUCCESS)
+		{
+			chiaki_session_set_event_cb(&psn->session, psn_regist_session_event_cb, psn);
+			err = chiaki_session_start(&psn->session);
+			if(err == CHIAKI_ERR_SUCCESS)
+				psn->session_started = true;
+			else
+				chiaki_session_fini(&psn->session);
+		}
+	}
+	psn->holepunch = NULL;
+	chiaki_mutex_unlock(&psn->mutex);
+
+	if(holepunch)
+		chiaki_holepunch_session_fini(holepunch);
+	if(psn->session_started)
+	{
+		chiaki_session_join(&psn->session);
+		chiaki_mutex_lock(&psn->mutex);
+		psn->session_started = false;
+		chiaki_mutex_unlock(&psn->mutex);
+		chiaki_session_fini(&psn->session);
+	}
+
+	chiaki_mutex_lock(&psn->mutex);
+	bool stopped = psn->stopped;
+	chiaki_mutex_unlock(&psn->mutex);
+	ChiakiRegistEvent event = { 0 };
+	event.type = psn->registered ? CHIAKI_REGIST_EVENT_TYPE_FINISHED_SUCCESS
+		: stopped ? CHIAKI_REGIST_EVENT_TYPE_FINISHED_CANCELED
+		: CHIAKI_REGIST_EVENT_TYPE_FINISHED_FAILED;
+	event.registered_host = &psn->host;
+	android_chiaki_regist_cb(&event, regist);
+	return NULL;
+}
+
+JNIEXPORT void JNICALL JNI_FCN(psnRegistStart)(JNIEnv *env, jobject obj, jobject result, jstring token_string, jbyteArray duid_array, jbyteArray account_id_array, jobject log_obj, jobject java_regist)
+{
+	jclass result_class = E->GetObjectClass(env, result);
+	ChiakiErrorCode err = CHIAKI_ERR_INVALID_DATA;
+	AndroidChiakiRegist *regist = NULL;
+	AndroidChiakiPsnRegist *psn = calloc(1, sizeof(AndroidChiakiPsnRegist));
+	if(E->GetArrayLength(env, duid_array) != sizeof(psn->duid) || E->GetArrayLength(env, account_id_array) != sizeof(psn->account_id))
+	{
+		free(psn);
+		goto beach;
+	}
+	if(!psn || chiaki_mutex_init(&psn->mutex, false) != CHIAKI_ERR_SUCCESS)
+	{
+		free(psn);
+		err = CHIAKI_ERR_MEMORY;
+		goto beach;
+	}
+	E->GetByteArrayRegion(env, duid_array, 0, sizeof(psn->duid), (jbyte *)psn->duid);
+	E->GetByteArrayRegion(env, account_id_array, 0, sizeof(psn->account_id), (jbyte *)psn->account_id);
+	const char *token = E->GetStringUTFChars(env, token_string, NULL);
+	psn->token = strdup(token);
+	E->ReleaseStringUTFChars(env, token_string, token);
+
+	regist = psn->token ? android_chiaki_regist_new(env, log_obj, java_regist) : NULL;
+	err = regist ? CHIAKI_ERR_SUCCESS : CHIAKI_ERR_MEMORY;
+	if(regist)
+	{
+		regist->psn = psn;
+		err = chiaki_thread_create(&psn->thread, psn_regist_thread_func, regist);
+	}
+	if(err != CHIAKI_ERR_SUCCESS)
+	{
+		psn_regist_free(psn);
+		if(regist)
+			android_chiaki_regist_fini_partial(env, regist);
+		free(regist);
+		regist = NULL;
+	}
+
+beach:
+	E->SetIntField(env, result, E->GetFieldID(env, result_class, "errorCode", "I"), (jint)err);
+	E->SetLongField(env, result, E->GetFieldID(env, result_class, "ptr", "J"), (jlong)regist);
+}
+
+JNIEXPORT void JNICALL JNI_FCN(psnCaFile)(JNIEnv *env, jobject obj, jstring path_string)
+{
+	const char *path = E->GetStringUTFChars(env, path_string, NULL);
+	chiaki_holepunch_set_ca_file(path);
+	E->ReleaseStringUTFChars(env, path_string, path);
+}
+
+JNIEXPORT jobjectArray JNICALL JNI_FCN(psnDevices)(JNIEnv *env, jobject obj, jstring token_string)
+{
+	// Logs only to logcat: the JNI log detaches the thread it runs on, and this runs on a Java thread.
+	ChiakiLog log;
+	android_chiaki_file_log_init(&log, CHIAKI_LOG_ALL & ~CHIAKI_LOG_VERBOSE, NULL);
+	const char *token = E->GetStringUTFChars(env, token_string, NULL);
+	ChiakiHolepunchDeviceInfo *devices = NULL;
+	size_t count = 0;
+	ChiakiErrorCode err = chiaki_holepunch_list_devices(token, CHIAKI_HOLEPUNCH_CONSOLE_TYPE_PS5, &devices, &count, &log);
+	E->ReleaseStringUTFChars(env, token_string, token);
+	if(err != CHIAKI_ERR_SUCCESS)
+		return NULL;
+
+	jclass device_class = E->FindClass(env, BASE_PACKAGE"/PsnDevice");
+	jmethodID device_ctor = E->GetMethodID(env, device_class, "<init>", "([BLjava/lang/String;Z)V");
+	jobjectArray r = E->NewObjectArray(env, (jsize)count, device_class, NULL);
+	for(size_t i = 0; i < count; i++)
+	{
+		char name[sizeof(devices[i].device_name) + 1] = { 0 };
+		memcpy(name, devices[i].device_name, sizeof(devices[i].device_name));
+		jobject device = E->NewObject(env, device_class, device_ctor,
+				jnibytearray_create(env, devices[i].device_uid, sizeof(devices[i].device_uid)),
+				jnistr_from_ascii(env, name), (jboolean)devices[i].remoteplay_enabled);
+		E->SetObjectArrayElement(env, r, (jsize)i, device);
+		E->DeleteLocalRef(env, device);
+	}
+	chiaki_holepunch_free_device_list(&devices);
+	return r;
 }

@@ -126,6 +126,13 @@ fun registerForm(host: DisplayHost, entered: JSONObject? = null, error: String? 
 		listOf(action("register", "Register", validate = true), action("cancel", "Cancel")))
 }
 
+/** How to register a PS5 found on the network: through a PSN sign-in, or with a link code. */
+fun registerChoiceForm(host: DisplayHost, signedIn: Boolean, error: String? = null) =
+	form("registerChoice", "Register ${host.label}",
+		error ?: "Sign in to PlayStation Network and ${host.label} registers without a link code.", listOf(),
+		listOf(action("psn", if(signedIn) "Register through PSN" else "Sign in to PSN"),
+			action("code", "Use a link code"), action("cancel", "Cancel")))
+
 fun registeringForm(host: DisplayHost) =
 	form("registering", "Registering ${host.label}…", "This takes a few seconds.", listOf(),
 		// Not "cancel": the menu would carry that focus over to Cancel when the register form returns.

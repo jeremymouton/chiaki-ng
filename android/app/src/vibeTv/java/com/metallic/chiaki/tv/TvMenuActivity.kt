@@ -12,6 +12,7 @@ import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.asFlow
 import androidx.lifecycle.lifecycleScope
@@ -20,10 +21,14 @@ import com.metallic.chiaki.common.DisplayHost
 import com.metallic.chiaki.common.ManualDisplayHost
 import com.metallic.chiaki.common.ManualHost
 import com.metallic.chiaki.common.Preferences
+import com.metallic.chiaki.common.PsnAccount
+import com.metallic.chiaki.common.PsnSignInRequired
 import com.metallic.chiaki.common.ext.viewModelFactory
 import com.metallic.chiaki.common.getDatabase
 import com.metallic.chiaki.lib.ConnectInfo
 import com.metallic.chiaki.lib.DiscoveryHost
+import com.metallic.chiaki.lib.PsnDevice
+import com.metallic.chiaki.lib.PsnRegistInfo
 import com.metallic.chiaki.lib.RegistInfo
 import com.metallic.chiaki.lib.Target
 import com.metallic.chiaki.main.MainViewModel
@@ -34,9 +39,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
+import java.io.IOException
 
 /** Hosts the desktop TV menu page (gui/src/tv) and connects it to the Android client. */
 class TvMenuActivity: ComponentActivity()
@@ -51,6 +59,7 @@ class TvMenuActivity: ComponentActivity()
 	private lateinit var web: WebView
 	private lateinit var viewModel: MainViewModel
 	private lateinit var preferences: Preferences
+	private lateinit var psn: PsnAccount
 
 	private var ready = false
 	private var hosts = listOf<DisplayHost>()
@@ -59,12 +68,21 @@ class TvMenuActivity: ComponentActivity()
 	private var registration: RegistExecuteViewModel? = null
 	private var registrations = 0
 	private var waking: Job? = null
+	private var psnWork: Job? = null
+
+	private val psnLogin = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+		val host = formHost ?: return@registerForActivityResult
+		val code = result.data?.getStringExtra(PsnLoginActivity.EXTRA_CODE)
+		if(code != null)
+			registerThroughPsn(host, code)
+	}
 
 	@SuppressLint("SetJavaScriptEnabled")
 	override fun onCreate(savedInstanceState: Bundle?)
 	{
 		super.onCreate(savedInstanceState)
 		preferences = Preferences(this)
+		psn = PsnAccount(this)
 		viewModel = ViewModelProvider(this, viewModelFactory { MainViewModel(getDatabase(this), preferences) })
 			.get(MainViewModel::class.java)
 
@@ -226,10 +244,29 @@ class TvMenuActivity: ComponentActivity()
 				host?.let { register(it, fields) }
 				return
 			}
+			"registerChoice/psn" ->
+			{
+				if(psn.signedIn)
+					host?.let { registerThroughPsn(it) }
+				else
+					psnLogin.launch(Intent(this, PsnLoginActivity::class.java))
+				return
+			}
+			"registerChoice/code" ->
+			{
+				host?.let { showForm(registerForm(it), it) }
+				return
+			}
 			"registering/back" ->
 			{
-				// The registration reports that it stopped, which closes the form.
-				registration?.stop()
+				// A running registration reports that it stopped, which closes the form; the PSN lookup before it doesn't.
+				if(psnWork?.isActive == true)
+				{
+					psnWork?.cancel()
+					showForm(null)
+				}
+				else
+					registration?.stop()
 				return
 			}
 		}
@@ -241,7 +278,12 @@ class TvMenuActivity: ComponentActivity()
 		val registeredHost = host.registeredHost
 		if(registeredHost == null)
 		{
-			showForm(registerForm(host), host)
+			when
+			{
+				host !is DiscoveredDisplayHost || !host.isPS5 -> showForm(registerForm(host), host)
+				psn.signedIn -> registerThroughPsn(host)
+				else -> showForm(registerChoiceForm(host, signedIn = false), host)
+			}
 			return
 		}
 		if(host is DiscoveredDisplayHost && host.discoveredHost.state == DiscoveryHost.State.STANDBY)
@@ -292,7 +334,47 @@ class TvMenuActivity: ComponentActivity()
 		}
 		val ps5 = if(host is DiscoveredDisplayHost) host.isPS5 else fields.optString("console") != "ps4"
 		val info = RegistInfo(if(ps5) Target.PS5_1 else Target.PS4_10, host.host, false, null, account, pin)
+		runRegistration(host, { registerForm(host, fields, "Registration failed. Check the account ID and link code, then try again.") }) {
+			it.start(info, (host as? ManualDisplayHost)?.manualHost?.id)
+		}
+	}
 
+	/** Signs in with [code] when given, finds [host] on the PSN account and registers through PSN. */
+	private fun registerThroughPsn(host: DisplayHost, code: String? = null)
+	{
+		showForm(registeringForm(host), host)
+		psnWork = lifecycleScope.launch {
+			val error = try
+			{
+				if(code != null)
+					psn.signIn(code)
+				val token = psn.accessToken()
+				val accountId = psn.accountId ?: throw PsnSignInRequired()
+				val consoles = withContext(Dispatchers.IO) { PsnDevice.list(token) }
+				val console = consoles?.firstOrNull { it.name == host.name && it.remotePlayEnabled }
+				when
+				{
+					consoles == null -> "Couldn't reach PSN. Check this TV's internet connection, then try again."
+					console == null -> "${host.label} isn't on this PSN account, or Remote Play is off on it."
+					else ->
+					{
+						runRegistration(host, { registerChoiceForm(host, psn.signedIn,
+							"Registering through PSN failed. Try again, or use a link code.") }) {
+							it.start(PsnRegistInfo(token, console.duid, accountId))
+						}
+						return@launch
+					}
+				}
+			}
+			catch(e: PsnSignInRequired) { "Your PSN sign-in has expired. Sign in again." }
+			catch(e: IOException) { "Couldn't reach PSN. Check this TV's internet connection, then try again." }
+			catch(e: JSONException) { "PSN sent an answer this app doesn't understand. Try again later." }
+			showForm(registerChoiceForm(host, psn.signedIn, error), host)
+		}
+	}
+
+	private fun runRegistration(host: DisplayHost, failedForm: () -> JSONObject, start: (RegistExecuteViewModel) -> Unit)
+	{
 		// A RegistExecuteViewModel runs once, so each attempt gets its own.
 		val attempt = ViewModelProvider(this, viewModelFactory { RegistExecuteViewModel(getDatabase(this)) })
 			.get("regist-${++registrations}", RegistExecuteViewModel::class.java)
@@ -308,13 +390,12 @@ class TvMenuActivity: ComponentActivity()
 				}
 				// Registering a console again replaces its old keys.
 				RegistExecuteViewModel.State.SUCCESSFUL_DUPLICATE -> attempt.saveHost()
-				RegistExecuteViewModel.State.FAILED -> showForm(registerForm(host, fields,
-					"Registration failed. Check the account ID and link code, then try again."), host)
+				RegistExecuteViewModel.State.FAILED -> showForm(failedForm(), host)
 				RegistExecuteViewModel.State.STOPPED -> showForm(null)
 				else -> {}
 			}
 		}
-		attempt.start(info, (host as? ManualDisplayHost)?.manualHost?.id)
+		start(attempt)
 	}
 
 	override fun dispatchKeyEvent(event: KeyEvent): Boolean

@@ -41,13 +41,17 @@ class RegistExecuteViewModel(val database: AppDatabase): ViewModel()
 
 	private var assignManualHostId: Long? = null
 
-	fun start(info: RegistInfo, assignManualHostId: Long?)
+	fun start(info: RegistInfo, assignManualHostId: Long?) = start(assignManualHostId) { Regist(info, log.log, this::registEvent) }
+
+	fun start(info: PsnRegistInfo) = start(null) { Regist(info, log.log, this::registEvent) }
+
+	private fun start(assignManualHostId: Long?, create: () -> Regist)
 	{
 		if(regist != null)
 			return
 		try
 		{
-			regist = Regist(info, log.log, this::registEvent)
+			regist = create()
 			this.assignManualHostId = assignManualHostId
 			_state.value = State.RUNNING
 		}
