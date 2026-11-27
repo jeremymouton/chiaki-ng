@@ -135,6 +135,8 @@ window.tvNotice = (title, text) => notice([title, text].filter(Boolean).join(" �
 
 const live = () => state.screen === "picture";
 const page = () => pages[pages.length - 1];
+// Try live picture stays behind the pages opened from it.
+const sampling = () => state?.screen === "home" && pages.some((p) => p.kind === "sample");
 const currentSection = () => (live() ? liveSection : section);
 const sectionTitle = (name) => (name === "Input" ? "Controls" : name);
 
@@ -273,66 +275,63 @@ function choice(id) {
         })) };
 }
 
-function row(key, label, value, { help, adjust, select } = {}) {
+// Rows never change on Left or Right, so a stick or D-pad passing over them is harmless:
+// selecting a row opens its choices or its adjuster, and a switch flips when selected.
+function row(key, label, value, { help, select } = {}) {
     const b = button("", key, "row", select);
     b.append(el("span", "row-label", label));
     if (value !== undefined) b.append(el("span", "val", value));
     if (help) b.dataset.help = help;
-    if (adjust) {
-        b.adjust = adjust;
-        b.classList.add("adjustable");
-    }
+    return b;
+}
+function linkRow(key, label, value, select, help) {
+    const b = row(key, label, value, { select, help });
+    b.classList.add("link");
     return b;
 }
 function choiceRow(id) {
     const c = choice(id);
-    const at = c.list.findIndex((o) => o.value === c.current);
-    return row("set-" + id, c.title, c.list[at]?.label ?? c.label ?? String(c.current), {
-        help: c.list[at]?.help || c.help,
-        adjust: (sign) => {
-            // A value outside the list, such as a custom bitrate, steps to its neighbor in the list.
-            const next = at >= 0 ? c.list[at + sign]
-                : sign > 0 ? c.list.find((o) => o.value > c.current)
-                : c.list.filter((o) => o.value < c.current).pop();
-            if (next) c.set(next.value);
-        },
-        select: () => open({ kind: "options", id }),
-    });
+    const item = c.list.find((o) => o.value === c.current);
+    return linkRow("set-" + id, c.title, item?.label ?? c.label ?? String(c.current),
+        () => open({ kind: "options", id }), item?.help || c.help);
 }
 function switchRow(key, label, on, flip, help) {
-    const b = row(key, label, on ? "On" : "Off", { help, adjust: flip, select: flip });
+    const b = row(key, label, on ? "On" : "Off", { help, select: flip });
     b.setAttribute("role", "switch");
     b.setAttribute("aria-checked", String(on));
     return b;
 }
-function stepRow(key, label, value, text, { min, max, step, help, change, select }) {
-    return row(key, label, text, {
-        help,
-        select,
-        adjust: (sign) => {
-            const next = Math.max(min, Math.min(max, value + sign * step));
-            if (next !== value) change(next);
-        },
-    });
+// A value changed in fixed steps: the trial values during play and Try live picture's detail.
+function stepper(id) {
+    const percent = (value) => value + "%";
+    if (id === "detail")
+        return { title: "Fine detail", value: state.trialDetail, text: percent(state.trialDetail), min: 0, max: 100, step: 25,
+            set: (value) => send("detail", { value }) };
+    if (id === "sampleDetail")
+        return { title: "Fine detail", value: sampleTrial, text: percent(sampleTrial), min: 0, max: 100, step: 25,
+            set: (value) => {
+                sampleTrial = value;
+                sampleOriginal = false;
+                render();
+            } };
+    if (id === "zoom")
+        return { title: "Zoom", value: state.trialZoom, text: state.trialZoom.toFixed(2), min: -1, max: 4, step: 0.05,
+            set: (value) => send("zoom", { value }) };
+    const volume = state.values.audioVolume;
+    return { title: "Volume", value: volume, text: percent(Math.round((volume * 100) / 128)), min: 0, max: 128, step: 8,
+        set: (value) => send("playSetting", { key: "audioVolume", value }) };
+}
+function stepRow(id) {
+    const s = stepper(id);
+    return linkRow("set-" + id, s.title, s.text, () => open({ kind: "step", id }));
 }
 function settingRow(key) {
     const rule = catalog[key],
         value = state.values[key];
     if (rule.toggle) return switchRow("set-" + key, rule.label, value, () => setValue(key, !value), rule.help);
     if (!rule.step || key.startsWith("bitrate")) return choiceRow(key);
-    const detail = key === "pictureDetail";
-    // Left and right cross a long range in about twenty presses; the editor sets exact values.
-    const step = detail ? 25 : Math.max(rule.step, Math.round((rule.max - rule.min) / 20 / rule.step) * rule.step);
-    return stepRow("set-" + key, rule.label, value, numericValue(key) + (detail ? "%" : ""), {
-        min: rule.min, max: rule.max, step, help: rule.help,
-        change: (next) => setValue(key, Number(next.toFixed(stepDigits(key)))),
-        select: () => open({ kind: "number", id: key }),
-    });
-}
-function linkRow(key, label, value, select, help) {
-    const b = row(key, label, value, { select, help });
-    b.classList.add("link");
-    return b;
+    return linkRow("set-" + key, rule.label, numericValue(key) + (key === "pictureDetail" ? "%" : ""),
+        () => open({ kind: "number", id: key }), rule.help);
 }
 
 function shown(key, rule) {
@@ -481,13 +480,8 @@ function livePane(name) {
     head(name);
     const rows = [];
     if (name === "Picture") {
-        rows.push(choiceRow("trial"),
-            stepRow("detail", "Fine detail", state.trialDetail, state.trialDetail + "%",
-                { min: 0, max: 100, step: 25, change: (value) => send("detail", { value }) }),
-            choiceRow("mode"));
-        if (state.trialMode === 2)
-            rows.push(stepRow("zoom", "Zoom", state.trialZoom, state.trialZoom.toFixed(2),
-                { min: -1, max: 4, step: 0.05, change: (value) => send("zoom", { value }) }));
+        rows.push(choiceRow("trial"), stepRow("detail"), choiceRow("mode"));
+        if (state.trialMode === 2) rows.push(stepRow("zoom"));
         if (hasGroup("Advanced picture"))
             rows.push(linkRow("advanced", "Advanced picture", undefined, () => open({ kind: "advanced" })));
         if (!state.motion) rows.push(statsRow());
@@ -500,9 +494,7 @@ function livePane(name) {
         method.querySelector(".row-label").append(el("small", "tag", state.controller ? "L1 / R1" : "[ / ]"));
         rows.push(choiceRow("frameGeneration"), method, statsRow());
     } else {
-        const volume = state.values.audioVolume;
-        rows.push(stepRow("volume", "Volume", volume, Math.round((volume * 100) / 128) + "%",
-            { min: 0, max: 128, step: 8, change: (value) => send("playSetting", { key: "audioVolume", value }) }));
+        rows.push(stepRow("volume"));
         const mic = linkRow("mic", state.muted ? "Unmute mic" : "Mute mic", undefined, () => send("mic"));
         mic.disabled = !state.connected;
         rows.push(mic);
@@ -518,7 +510,8 @@ function optionsPage(id) {
             help: o.help,
             select: () => {
                 c.set(o.value);
-                goBack();
+                // During play the list stays open, so choices can be tried one after another.
+                if (!live()) goBack();
             },
         });
         b.setAttribute("aria-pressed", String(o.value === c.current));
@@ -549,8 +542,11 @@ function numberPage(key) {
     field.dataset.key = "number";
     field.dataset.setting = key;
     field.setAttribute("aria-label", bitrate ? "Custom bitrate in Mbps" : rule.label);
+    // Left and right cross the range in about twenty steps; typing sets an exact value.
+    const coarse = bitrate ? scale : key === "pictureDetail" ? 25
+        : Math.max(1, Math.round((rule.max - rule.min) / 20 / rule.step));
     const move = (dir) => {
-        dir > 0 ? field.stepUp(scale) : field.stepDown(scale);
+        dir > 0 ? field.stepUp(coarse) : field.stepDown(coarse);
         if (field.reportValidity() && live()) setValue(key, Number(field.value));
     };
     const save = () => {
@@ -564,10 +560,28 @@ function numberPage(key) {
             save();
         }
     };
+    const less = button("−", "decrease", "soft", () => move(-1)),
+        more = button("+", "increase", "soft", () => move(1));
+    less.adjust = more.adjust = field.adjust = move;
+    field.commit = save;
     const controls = el("div", "number");
-    controls.append(button("−", "decrease", "soft", () => move(-1)), field, button("+", "increase", "soft", () => move(1)));
+    controls.append(less, field, more);
     if (bitrate) controls.append(el("span", "desc", "Mbps"));
     body(controls, button(live() ? "Apply" : "Save", "save", "go small", save));
+}
+function stepPage(id) {
+    const s = stepper(id);
+    head(s.title);
+    const move = (sign) => {
+        const next = Math.max(s.min, Math.min(s.max, s.value + sign * s.step));
+        if (next !== s.value) s.set(next);
+    };
+    const less = button("−", "decrease", "soft", () => move(-1)),
+        more = button("+", "increase", "soft", () => move(1));
+    less.adjust = more.adjust = move;
+    const controls = el("div", "number");
+    controls.append(less, el("output", "val", s.text), more);
+    body(controls);
 }
 function advancedPage() {
     head("Advanced picture", descriptions["Advanced picture"]);
@@ -605,7 +619,7 @@ function useSampleSource(src) {
     }
 }
 window.tvSample = function (src) {
-    if (page()?.kind === "sample" && state?.screen === "home") useSampleSource(src);
+    if (sampling()) useSampleSource(src);
 };
 function startSample() {
     sampleTrial = state.values.pictureDetail;
@@ -720,24 +734,19 @@ function trialActions(actions, dirty, original, compareFn, undoFn, keepFn) {
     compare.setAttribute("aria-pressed", String(original));
     actions.append(compare, button("Undo", "undo", "soft", undoFn), button("Keep", "keep", "go small", keepFn));
 }
-function samplePage(foot) {
-    const saved = state.values.pictureDetail,
-        dirty = sampleTrial !== saved;
-    const strength = (sampleOriginal ? saved : sampleTrial) / 100;
+function sharpenSample() {
+    const strength = (sampleOriginal ? state.values.pictureDetail : sampleTrial) / 100;
     const side = -strength / 4;
     document
         .querySelector("#sample-sharp feConvolveMatrix")
         .setAttribute("kernelMatrix", [0, side, 0, side, 1 + strength, side, 0, side, 0].join(" "));
+}
+function samplePage(foot) {
+    const saved = state.values.pictureDetail,
+        dirty = sampleTrial !== saved;
     head("Try live picture",
         sampleSplit >= 0 ? "Filter comparison" : sampleOriginal ? "Showing saved picture" : dirty ? "Showing preview" : "Current picture");
-    body(stepRow("detail", "Fine detail", sampleTrial, sampleTrial + "%", {
-        min: 0, max: 100, step: 25,
-        change: (value) => {
-            sampleTrial = value;
-            sampleOriginal = false;
-            render();
-        },
-    }));
+    body(stepRow("sampleDetail"));
     const actions = comparisonControls(foot, true);
     updateDivider(sampleSplit, true);
     trialActions(actions, dirty, sampleOriginal,
@@ -793,6 +802,7 @@ function drawPane() {
     const foot = el("footer", "pane-foot");
     if (opened?.kind === "options") optionsPage(opened.id);
     else if (opened?.kind === "number") numberPage(opened.id);
+    else if (opened?.kind === "step") stepPage(opened.id);
     else if (opened?.kind === "advanced") advancedPage();
     else if (opened?.kind === "category") categoryPage(opened.group);
     else if (opened?.kind === "routes") routesPage();
@@ -941,10 +951,11 @@ function render() {
         else section = "Play";
         pages = [];
     }
-    const sampling = state.screen === "home" && page()?.kind === "sample";
-    if (!sampling && !sampleFrame.hidden) useSampleSource("");
-    sampleFrame.hidden = !sampling;
-    root.classList.toggle("sample", sampling);
+    const sample = sampling();
+    if (sample) sharpenSample();
+    else if (!sampleFrame.hidden) useSampleSource("");
+    sampleFrame.hidden = !sample;
+    root.classList.toggle("sample", sample);
     root.classList.toggle("dialog", state.screen === "form");
     root.classList.toggle("live", live());
     rail.replaceChildren();
@@ -968,7 +979,7 @@ function render() {
     if (!focusKey(target)) focusKey(fallback) || focusKey(paneDefault());
     if (selection && document.activeElement?.dataset.key === previous)
         document.activeElement.setSelectionRange(...selection);
-    if (pendingFocus || screenChange) document.activeElement?.scrollIntoView({ block: "nearest" });
+    document.activeElement?.scrollIntoView({ block: "nearest" });
     pendingFocus = "";
     nativeReturnFocus = "";
 }
@@ -981,7 +992,7 @@ window.tvUpdate = function (next) {
 window.tvHidden = function () {
     lastScreen = "";
     state = null;
-    if (page()?.kind === "sample") {
+    if (pages.some((p) => p.kind === "sample")) {
         pages = [];
         sampleFrame.hidden = true;
         useSampleSource("");
@@ -1099,6 +1110,7 @@ window.tvNavigate = function (key, input = "directional") {
     }
     if (key === "Enter") {
         if (cur?.dataset.section) focusKey(paneDefault());
+        else if (cur?.commit) cur.commit();
         else if (cur?.tagName === "BUTTON") cur.click();
         return;
     }
@@ -1127,7 +1139,11 @@ window.tvNavigate = function (key, input = "directional") {
         focusKey(state.screen === "form" ? controls[0]?.dataset.key : paneDefault());
         return;
     }
-    const best = nearest(cur, controls, horizontal, sign);
+    // A list is walked to its end before focus leaves it: rows scrolled out of view still have
+    // positions, and those can lie closer to the buttons under the list than to the next row.
+    const list = !horizontal && cur.closest(".pane-body");
+    const best = (list && nearest(cur, controls.filter((x) => list.contains(x)), horizontal, sign))
+        || nearest(cur, controls, horizontal, sign);
     if (!best) {
         if (horizontal && sign < 0 && state.screen !== "form") focusKey("rail-" + currentSection());
         return;

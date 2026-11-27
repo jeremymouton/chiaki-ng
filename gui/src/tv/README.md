@@ -9,7 +9,7 @@ The macOS host uses system WebKit. Desktop builds with Qt WebEngine Widgets and 
 A rail on the left lists the sections: **Play**, **Picture**, **Motion**, **Stream**, **Sound**, **Controls**, **Consoles** and **General**, limited to what the host supports. The pane beside it shows one list of rows for the selected section.
 
 - Up and Down move within the rail or the pane. Right or Select enters the pane; Left or Back returns to the rail.
-- Left and Right on a row change its value in place. Select opens the full list of choices, or a number field for exact values such as a custom bitrate.
+- Moving over a row never changes it. Select opens the row: a list of choices, or an adjuster where Left and Right (or − and +) change a number and exact values can be typed. A switch flips when selected. During play a list stays open after a choice, so several can be tried.
 - L1/R1, or Page Up/Page Down, change section on the launcher.
 - The focused row’s explanation appears at the bottom of the pane.
 

@@ -258,22 +258,6 @@
         font-weight: 800;
         text-align: right;
     }
-    .adjustable .val::before,
-    .adjustable .val::after {
-        content: "‹";
-        width: 1.5rem;
-        font-size: 1.5rem;
-        line-height: 1;
-        text-align: center;
-        visibility: hidden;
-    }
-    .adjustable .val::after {
-        content: "›";
-    }
-    .adjustable.focused .val::before,
-    .adjustable.focused .val::after {
-        visibility: visible;
-    }
     .link::after {
         content: "›";
         width: 1.5rem;
@@ -335,6 +319,11 @@
         min-width: 3rem;
         text-align: center;
         font-size: 1.3rem;
+    }
+    .number .val {
+        justify-content: center;
+        min-width: 7rem;
+        font-size: 1.9rem;
     }
 
     .pane-foot {
