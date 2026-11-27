@@ -10,7 +10,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QKeyEvent>
-#include <QSettings>
 #include <QTimer>
 #include <algorithm>
 #include <cmath>
@@ -55,9 +54,6 @@ struct TvMenu::Impl {
     bool suspendedOriginal = false;
     QString directionalHint;
     QString shortcutInput;
-    int panelHeight = 200;
-    int maxPanelHeight = 0;
-    bool side = false;
     bool original = false;
     bool customEdited = false;
     float savedZoom = 0;
@@ -79,7 +75,6 @@ TvMenu::TvMenu(QmlMainWindow* window, QObject* root)
     d->window = window;
     d->root = root;
     d->schema = QJsonDocument::fromJson(resource(":/tv/settings.json")).object();
-    d->side = QSettings().value("tvMenu/sidePanel", false).toBool();
     d->view = TvView::create(window, this);
     d->cornerIdle.setSingleShot(true);
     d->cornerIdle.setInterval(3000);
@@ -97,7 +92,7 @@ TvMenu::TvMenu(QmlMainWindow* window, QObject* root)
     html.replace("/* EMBED_SCRIPT */", resource(":/tv/menu.js"));
     html.replace("/* EMBED_CATALOG */", QJsonDocument(d->schema).toJson(QJsonDocument::Compact));
     html.replace("asset:film", "data:image/webp;base64," + resource(":/tv/assets/film.webp").toBase64());
-    html.replace("asset:dm-sans", "data:font/ttf;base64," + resource(":/tv/assets/dm-sans.ttf").toBase64());
+    html.replace("asset:figtree", "data:font/ttf;base64," + resource(":/tv/assets/figtree.ttf").toBase64());
     d->html = QString::fromUtf8(html);
     d->view->load(d->html);
     connect(root, SIGNAL(tvFormChanged()), this, SLOT(refresh()));
@@ -161,7 +156,6 @@ TvMenu::~TvMenu()
 void TvMenu::webProcessEnded()
 {
     d->ready = false;
-    d->maxPanelHeight = 0;
     if (d->picture)
         closePicture();
     d->visible = false;
@@ -262,18 +256,9 @@ void TvMenu::layout()
     const QSize size = d->window->size();
     QRect panel(QPoint(), size);
     const auto form = currentForm(d->root);
-    if (d->picture && (form.isEmpty() || form.value("id") == "audioSession")) {
-        const int margin = std::min({16, size.width() / 32, size.height() / 32});
-        const int width = std::min(d->side ? 386 : 820, size.width() - margin * 2);
-        const int cap = std::min(size.height() - margin * 2, d->side ? 460 : std::max(265, size.height() * 2 / 5));
-        if (d->maxPanelHeight != cap) {
-            d->maxPanelHeight = cap;
-            d->view->evaluate(QStringLiteral("document.documentElement.style.setProperty('--dock-height','%1px')").arg(cap));
-        }
-        const int height = std::min(cap, d->panelHeight);
-        const int x = d->side ? size.width() - width - margin : (size.width() - width) / 2;
-        panel = QRect(x, size.height() - margin - height, width, height);
-    }
+    // During play the menu is the left half; the page sizes its type to that width.
+    if (d->picture && (form.isEmpty() || form.value("id") == "audioSession"))
+        panel.setWidth(size.width() / 2);
     d->view->layout(panel, QRect(size.width() - 128, 7, 116, 26));
 }
 
@@ -384,7 +369,7 @@ void TvMenu::sendState()
             !form.isEmpty()  ? "form"
                 : d->picture ? "picture"
                              : "home" },
-        { "form", QJsonObject::fromVariantMap(form) }, { "side", d->side }, { "hosts", hosts },
+        { "form", QJsonObject::fromVariantMap(form) }, { "hosts", hosts },
         { "values", values }, { "devices", d->devices }, { "discovery", backend->discoveryEnabled() },
         { "saved", d->saved }, { "trial", d->trial }, { "savedDetail", d->savedDetail },
         { "trialDetail", d->trialDetail }, { "savedMode", d->savedMode }, { "trialMode", d->trialMode },
@@ -504,11 +489,6 @@ void TvMenu::receive(const QJsonObject& m)
             d->window->setPictureLensPoint(d->window->pictureLensPoint() + delta * 0.025);
             return;
         }
-        if (action == "height") {
-            d->panelHeight = qBound(100, m["value"].toInt(240), 5000);
-            layout();
-            return;
-        }
         if (action == "resume") {
             closePicture();
             return;
@@ -617,10 +597,6 @@ void TvMenu::receive(const QJsonObject& m)
         else if (page == "keys" || page == "controllers" || page == "consoles" || page == "config")
             QMetaObject::invokeMethod(d->root, "showSettingsDialog", Q_ARG(QVariant, page));
     }
-    if (action == "layout") {
-        d->side = !d->side;
-        QSettings().setValue("tvMenu/sidePanel", d->side);
-    }
     refresh();
 }
 
@@ -670,7 +646,9 @@ bool TvMenu::handleKey(QKeyEvent* key)
     switch (key->key()) {
     case Qt::Key_PageUp:
     case Qt::Key_PageDown:
-        if (!controller || !d->window->livePictureMovement()) return false;
+        // On the launcher these change section; during play they are for a controller that
+        // keeps moving the game.
+        if (d->picture && (!controller || !d->window->livePictureMovement())) return false;
         name = key->key() == Qt::Key_PageUp ? "PreviousSetting" : "NextSetting";
         break;
     case Qt::Key_Left:

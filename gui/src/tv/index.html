@@ -8,15 +8,13 @@
 <style>/* EMBED_STYLE */</style>
 </head>
 <body>
-<header id="chrome">
-  <div class="brand" aria-label="Chiaki Remote Play"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 8.7a15.5 15.5 0 0 1 20 0M5.8 12.3a9.4 9.4 0 0 1 12.4 0"/><path d="m12 13.5 4.6 6.8H7.4Z" fill="currentColor" stroke="none"/></svg><strong>chiaki</strong><span>Remote Play</span></div>
-  <nav aria-label="Main menu"><button id="home-nav" data-page="home">Play</button><button id="settings-nav" data-page="settings">Settings</button></nav>
-</header>
 <div id="sample-frame" hidden><img alt="Sample scene from Sintel"><img class="sample-original" alt="" hidden><i id="sample-divider" aria-hidden="true" hidden></i><span>Sample footage</span></div>
 <template id="poster"><img src="asset:film" alt=""></template>
 <svg width="0" height="0" aria-hidden="true" class="filter-def"><defs><filter id="sample-sharp" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feConvolveMatrix order="3" kernelMatrix="0 0 0 0 1 0 0 0 0" divisor="1" preserveAlpha="true"/></filter></defs></svg>
-<main id="content"></main>
-<footer id="foot"><span></span><span aria-label="Navigation keys"><kbd>↑ ↓ ← →</kbd> Move <kbd>Enter</kbd> Select <kbd>Esc</kbd> Back</span></footer>
+<div id="app">
+  <nav id="rail" aria-label="Sections"></nav>
+  <main id="pane"></main>
+</div>
 <div id="notice" role="status" aria-live="polite"></div>
 <script>/* WEBCHANNEL */</script>
 <script>const catalog = /* EMBED_CATALOG */;</script>

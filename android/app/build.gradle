@@ -24,7 +24,7 @@ def tvMenuAssets = layout.buildDirectory.dir("generated/tvMenuAssets").get().asF
 def syncTvMenuAssets = tasks.register("syncTvMenuAssets", Sync) {
     from("../../gui/src/tv") {
         include "index.html", "menu.js", "settings.json", "build.css",
-                "assets/film.webp", "assets/dm-sans.ttf", "assets/DM-Sans-LICENSE.txt", "assets/CREDITS.txt"
+                "assets/film.webp", "assets/figtree.ttf", "assets/Figtree-LICENSE.txt", "assets/CREDITS.txt"
     }
     into new File(tvMenuAssets, "tv")
 }

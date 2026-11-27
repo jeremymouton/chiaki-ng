@@ -1,4 +1,4 @@
-DM Sans is distributed under the SIL Open Font License. See DM-Sans-LICENSE.txt.
+Figtree is distributed under the SIL Open Font License. See Figtree-LICENSE.txt.
 The sample and poster are from Sintel, © Blender Foundation, durian.blender.org.
 Source: https://download.blender.org/durian/trailer/sintel_trailer-1080p.mp4
 Licensed under Creative Commons Attribution 3.0: https://creativecommons.org/licenses/by/3.0/

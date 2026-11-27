@@ -7,7 +7,6 @@
 #include <QJsonDocument>
 #include <QKeySequence>
 #include <QPainter>
-#include <QPainterPath>
 #include <QPushButton>
 #include <QWebChannel>
 #include <QWebEnginePage>
@@ -175,7 +174,7 @@ public:
         page = new MenuPage(&profile, &view);
         view.setPage(page);
         view.setContextMenuPolicy(Qt::NoContextMenu);
-        page->setBackgroundColor(QColor("#0d0e17"));
+        page->setBackgroundColor(QColor("#100e16"));
         page->settings()->setAttribute(QWebEngineSettings::LocalContentCanAccessFileUrls, false);
         page->settings()->setAttribute(QWebEngineSettings::LocalContentCanAccessRemoteUrls, false);
         page->settings()->setAttribute(QWebEngineSettings::JavascriptCanOpenWindows, false);
@@ -218,13 +217,6 @@ public:
         panelRect = panel;
         cornerRect = cornerArea;
         place();
-        if (panel.x() > 0 && panel.y() > 0) {
-            QPainterPath shape;
-            shape.addRoundedRect(QRectF(view.rect()), 16, 16);
-            view.setMask(QRegion(shape.toFillPolygon().toPolygon()));
-        } else if (!view.mask().isEmpty()) {
-            view.clearMask();
-        }
     }
     void show(bool visible, bool, bool cornerVisible) override
     {
