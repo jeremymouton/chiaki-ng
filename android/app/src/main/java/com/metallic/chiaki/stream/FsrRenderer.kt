@@ -67,7 +67,7 @@ class FsrRenderer(
 
 	private var outputWidth = 0
 	private var outputHeight = 0
-	private val sharpness = 2.0.pow(-2.0 * (1.0 - sharpnessPercent.coerceIn(0, 100) / 100.0)).toFloat()
+	private val sharpness = 2.0.pow(-2.0 * (1.0 - sharpnessPercent / 100.0)).toFloat()
 
 	private lateinit var display: EGLDisplay
 	private lateinit var context: EGLContext
@@ -79,7 +79,7 @@ class FsrRenderer(
 	private var externalTexture = 0
 	// Sampling the external texture converts YUV on every fetch, about 6 ms per 1080p frame on
 	// the Mali-G31, so RCAS's five taps read this copy instead.
-	private var copy = 0
+	private var copyTexture = 0
 	private var copyFramebuffer = 0
 	private var copyProgram = 0
 	private var rcasProgram = 0
@@ -88,7 +88,6 @@ class FsrRenderer(
 
 	// Frame callbacks already queued on the thread can run after teardown.
 	private var released = false
-	private var received = 0
 	private var drawn = 0
 	private var gpuNanos = -1L
 	private var statsStart = SystemClock.elapsedRealtime()
@@ -101,7 +100,7 @@ class FsrRenderer(
 			try
 			{
 				setUp(assets, output)
-				size(width, height)
+				resizeCopy(width, height)
 			}
 			catch(e: Throwable) { failure = e }
 			ready.countDown()
@@ -116,7 +115,7 @@ class FsrRenderer(
 	/** The window follows its surface's size; only the copy changes. */
 	fun resize(width: Int, height: Int)
 	{
-		handler.post { size(width, height) }
+		handler.post { resizeCopy(width, height) }
 	}
 
 	/** Blocks until the GL thread has let go of the output surface. */
@@ -172,25 +171,25 @@ class FsrRenderer(
 		input = Surface(surfaceTexture)
 	}
 
-	private fun size(width: Int, height: Int)
+	private fun resizeCopy(width: Int, height: Int)
 	{
 		if(width == outputWidth && height == outputHeight)
 			return
 		outputWidth = width
 		outputHeight = height
 		// glTexStorage2D textures are immutable, so a new size needs a new texture.
-		val ids = intArrayOf(copy)
+		val ids = intArrayOf(copyTexture)
 		GLES30.glDeleteTextures(1, ids, 0)
 		GLES30.glGenTextures(1, ids, 0)
-		copy = ids[0]
-		GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, copy)
+		copyTexture = ids[0]
+		GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, copyTexture)
 		GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, 1, GLES30.GL_RGBA8, width, height)
 		GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
 		GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
 		GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
 		GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
 		GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, copyFramebuffer)
-		GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, copy, 0)
+		GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, copyTexture, 0)
 		check(GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE) { "Copy framebuffer incomplete" }
 		Log.i(TAG, "FSR sharpening at ${width}x$height, sharpness $sharpnessPercent%")
 	}
@@ -201,7 +200,6 @@ class FsrRenderer(
 			return
 		surfaceTexture.updateTexImage()
 		surfaceTexture.getTransformMatrix(texMatrix)
-		received++
 
 		// Once a second, time one frame's passes alone. Timer queries on this GPU also count
 		// the wait for the decoder's frame, and that reads as a full frame interval.
@@ -211,7 +209,7 @@ class FsrRenderer(
 		val start = System.nanoTime()
 
 		pass(copyProgram, copyFramebuffer, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexture, texMatrix)
-		pass(rcasProgram, 0, GLES30.GL_TEXTURE_2D, copy, identity)
+		pass(rcasProgram, 0, GLES30.GL_TEXTURE_2D, copyTexture, identity)
 
 		if(timed)
 		{
@@ -241,8 +239,7 @@ class FsrRenderer(
 		val now = SystemClock.elapsedRealtime()
 		if(now - statsStart < 1000)
 			return
-		Log.i(TAG, "received $received drawn $drawn per ${now - statsStart} ms, GPU %.2f ms for one frame".format(gpuNanos / 1e6))
-		received = 0
+		Log.i(TAG, "drawn $drawn per ${now - statsStart} ms, GPU %.2f ms for one frame".format(gpuNanos / 1e6))
 		drawn = 0
 		gpuNanos = -1
 		statsStart = now
@@ -262,7 +259,7 @@ class FsrRenderer(
 		if(::context.isInitialized && context != EGL14.EGL_NO_CONTEXT)
 		{
 			GLES30.glDeleteFramebuffers(1, intArrayOf(copyFramebuffer), 0)
-			GLES30.glDeleteTextures(2, intArrayOf(copy, externalTexture), 0)
+			GLES30.glDeleteTextures(2, intArrayOf(copyTexture, externalTexture), 0)
 			GLES30.glDeleteProgram(copyProgram)
 			GLES30.glDeleteProgram(rcasProgram)
 		}
