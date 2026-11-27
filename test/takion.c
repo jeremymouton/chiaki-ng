@@ -326,7 +326,83 @@ static MunitResult test_takion_send_after_receive_error(const MunitParameter par
 #endif
 }
 
+static void count_dropped_data(uint64_t seq_num, void *elem_user, void *cb_user)
+{
+	(*(size_t *)cb_user)++;
+}
+
+static size_t pull_data(ChiakiReorderQueue *queue, uint64_t *last_seq_num)
+{
+	size_t pulled = 0;
+	void *user;
+	while(chiaki_reorder_queue_pull(queue, last_seq_num, &user))
+		pulled++;
+	return pulled;
+}
+
+// Deck sessions of 2026-11-27 and 2026-11-28: after Wi-Fi was down for 8 to 10 s the console gave up
+// on the messages it sent meanwhile, and every later message was dropped until the session ended.
+static MunitResult test_takion_data_queue_skip_abandoned(const MunitParameter params[], void *user)
+{
+	// as takion.c sets up its data queue
+	ChiakiReorderQueue queue;
+	munit_assert_int(chiaki_reorder_queue_init_32(&queue, 6, 0x3bcbcc00), ==, CHIAKI_ERR_SUCCESS);
+	chiaki_reorder_queue_set_drop_strategy(&queue, CHIAKI_REORDER_QUEUE_DROP_STRATEGY_BEGIN);
+	size_t dropped = 0;
+	chiaki_reorder_queue_set_drop_cb(&queue, count_dropped_data, &dropped);
+	uint64_t gap_since_ms = 0;
+	uint64_t last = 0;
+	uint64_t now_ms = 1000;
+
+	// 0x3bcbcc00..03 never arrive; the resends of the messages after them do, 200 ms apart
+	for(uint64_t seq_num = 0x3bcbcc04; seq_num <= 0x3bcbcc20; seq_num++)
+	{
+		chiaki_reorder_queue_push(&queue, seq_num, NULL);
+		munit_assert_size(pull_data(&queue, &last), ==, 0);
+		munit_assert_uint64(chiaki_takion_data_queue_skip_abandoned(&queue, &gap_since_ms, false, now_ms), ==, 0);
+		now_ms += 200;
+	}
+	now_ms = 1000 + 6001;
+	chiaki_reorder_queue_push(&queue, 0x3bcbcc21, NULL);
+	munit_assert_uint64(chiaki_takion_data_queue_skip_abandoned(&queue, &gap_since_ms, false, now_ms), ==, 4);
+	munit_assert_size(pull_data(&queue, &last), ==, 30);
+	munit_assert_uint64(last, ==, 0x3bcbcc21);
+	munit_assert_uint64(chiaki_takion_data_queue_skip_abandoned(&queue, &gap_since_ms, true, now_ms), ==, 0);
+	munit_assert_size(dropped, ==, 0);
+
+	// a longer outage: the first message to get through is far past the queue
+	chiaki_reorder_queue_push(&queue, 0x3bcbcd30, NULL);
+	munit_assert_size(pull_data(&queue, &last), ==, 1);
+	munit_assert_uint64(last, ==, 0x3bcbcd30);
+	munit_assert_uint64(chiaki_takion_data_queue_skip_abandoned(&queue, &gap_since_ms, true, now_ms), ==, 0);
+
+	// a gap the console fills by resending is waited for
+	now_ms += 60000;
+	chiaki_reorder_queue_push(&queue, 0x3bcbcd32, NULL);
+	munit_assert_size(pull_data(&queue, &last), ==, 0);
+	munit_assert_uint64(chiaki_takion_data_queue_skip_abandoned(&queue, &gap_since_ms, false, now_ms), ==, 0);
+	now_ms += 3000;
+	chiaki_reorder_queue_push(&queue, 0x3bcbcd33, NULL);
+	munit_assert_uint64(chiaki_takion_data_queue_skip_abandoned(&queue, &gap_since_ms, false, now_ms), ==, 0);
+	chiaki_reorder_queue_push(&queue, 0x3bcbcd31, NULL);
+	munit_assert_size(pull_data(&queue, &last), ==, 3);
+	munit_assert_uint64(chiaki_takion_data_queue_skip_abandoned(&queue, &gap_since_ms, true, now_ms), ==, 0);
+	munit_assert_uint64(gap_since_ms, ==, 0);
+	munit_assert_size(dropped, ==, 0);
+
+	chiaki_reorder_queue_fini(&queue);
+	return MUNIT_OK;
+}
+
 MunitTest tests_takion[] = {
+	{
+		"/data_queue_skip_abandoned",
+		test_takion_data_queue_skip_abandoned,
+		NULL,
+		NULL,
+		MUNIT_TEST_OPTION_NONE,
+		NULL
+	},
 	{
 		"/av_packet_parse",
 		test_av_packet_parse,

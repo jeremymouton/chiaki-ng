@@ -42,9 +42,12 @@
 #define TAKION_OUTBOUND_STREAMS 0x64
 #define TAKION_INBOUND_STREAMS 0x64
 
-#define TAKION_REORDER_QUEUE_SIZE_EXP 4 // => 16 entries
+// The console sends about five data messages a second and keeps sending while one is missing.
+#define TAKION_DATA_REORDER_QUEUE_SIZE_EXP 6 // => 64 entries
 #define TAKION_AV_VIDEO_REORDER_QUEUE_SIZE_EXP 6 // => 64 entries
 #define TAKION_AV_REORDER_TIMEOUT_US 16000 // ~1 frame at 60fps
+// The console resends a data message every 200 ms, 25 times in all, and then never again.
+#define TAKION_DATA_GAP_TIMEOUT_MS 6000
 
 #define TAKION_POSTPONE_PACKETS_SIZE 32
 
@@ -1107,10 +1110,13 @@ static void *takion_thread_func(void *user)
 	if(takion_handshake(takion, &seq_num_remote_initial) != CHIAKI_ERR_SUCCESS)
 		goto beach;
 
-	if(chiaki_reorder_queue_init_32(&takion->data_queue, TAKION_REORDER_QUEUE_SIZE_EXP, seq_num_remote_initial) != CHIAKI_ERR_SUCCESS)
+	if(chiaki_reorder_queue_init_32(&takion->data_queue, TAKION_DATA_REORDER_QUEUE_SIZE_EXP, seq_num_remote_initial) != CHIAKI_ERR_SUCCESS)
 		goto beach;
 
 	chiaki_reorder_queue_set_drop_cb(&takion->data_queue, takion_data_drop, takion);
+	// Data far past a gap means the console gave up on the gap, so the queue moves on instead of dropping it.
+	chiaki_reorder_queue_set_drop_strategy(&takion->data_queue, CHIAKI_REORDER_QUEUE_DROP_STRATEGY_BEGIN);
+	takion->data_gap_since_ms = 0;
 
 	// The send buffer size MUST be consistent with the acked seqnums array size in takion_handle_packet_message_data_ack()
 	if(chiaki_takion_send_buffer_init(&takion->send_buffer, takion, CHIAKI_TAKION_SEND_BUFFER_SIZE) != CHIAKI_ERR_SUCCESS)
@@ -1382,7 +1388,40 @@ static void takion_handle_packet_message(ChiakiTakion *takion, uint8_t *buf, siz
 	}
 }
 
-static void takion_flush_data_queue(ChiakiTakion *takion)
+CHIAKI_EXPORT uint64_t chiaki_takion_data_queue_skip_abandoned(ChiakiReorderQueue *queue, uint64_t *gap_since_ms, bool delivered, uint64_t now_ms)
+{
+	if(chiaki_reorder_queue_count(queue) == 0)
+	{
+		*gap_since_ms = 0;
+		return 0;
+	}
+	if(delivered || !*gap_since_ms)
+	{
+		*gap_since_ms = now_ms;
+		return 0;
+	}
+	if(now_ms - *gap_since_ms <= TAKION_DATA_GAP_TIMEOUT_MS)
+		return 0;
+
+	uint64_t skipped = 0;
+	while(skipped < queue->count)
+	{
+		uint64_t seq_num_peek;
+		void *entry_user;
+		if(chiaki_reorder_queue_peek(queue, skipped, &seq_num_peek, &entry_user))
+			break;
+		skipped++;
+	}
+	queue->begin = queue->seq_num_add(queue->begin, skipped);
+	queue->count -= skipped;
+	*gap_since_ms = now_ms;
+	return skipped;
+}
+
+/**
+ * @return whether any data was delivered and acked
+ */
+static bool takion_flush_data_queue(ChiakiTakion *takion)
 {
 	uint64_t seq_num = 0;
 	bool ack = false;
@@ -1431,6 +1470,7 @@ static void takion_flush_data_queue(ChiakiTakion *takion)
 
 	if(ack)
 		chiaki_takion_send_message_data_ack(takion, (uint32_t)seq_num);
+	return ack;
 }
 
 static void takion_handle_packet_message_data(ChiakiTakion *takion, uint8_t *packet_buf, size_t packet_buf_size, uint8_t type_b, uint8_t *payload, size_t payload_size)
@@ -1457,14 +1497,21 @@ static void takion_handle_packet_message_data(ChiakiTakion *takion, uint8_t *pac
 	ChiakiSeqNum32 seq_num = ntohl(*((chiaki_unaligned_uint32_t *)(payload + 0)));
 
 	chiaki_reorder_queue_push(&takion->data_queue, seq_num, entry);
-	takion_flush_data_queue(takion);
+	bool delivered = takion_flush_data_queue(takion);
+	uint64_t skipped = chiaki_takion_data_queue_skip_abandoned(&takion->data_queue, &takion->data_gap_since_ms,
+			delivered, chiaki_time_now_monotonic_ms());
+	if(skipped)
+	{
+		CHIAKI_LOGW(takion->log, "Takion skipped %llu data message(s) the console stopped sending", (unsigned long long)skipped);
+		takion_flush_data_queue(takion);
+	}
 }
 
 static void takion_handle_packet_message_data_ack(ChiakiTakion *takion, uint8_t flags, uint8_t *buf, size_t buf_size)
 {
-	if(buf_size != 0xc)
+	if(buf_size < 0xc)
 	{
-		CHIAKI_LOGE(takion->log, "Takion received data ack with size %zx != %#x", buf_size, 0xc);
+		CHIAKI_LOGE(takion->log, "Takion received data ack with size %zx < %#x", buf_size, 0xc);
 		return;
 	}
 

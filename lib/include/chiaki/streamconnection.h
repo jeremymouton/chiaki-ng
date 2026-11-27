@@ -75,6 +75,7 @@ typedef struct chiaki_stream_connection_t
 	bool state_failed;
 	bool should_stop;
 	bool remote_disconnected;
+	bool connection_lost; // Takion stopped receiving after it had connected
 	char *remote_disconnect_reason;
 
 	double measured_bitrate;

@@ -103,6 +103,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_init(ChiakiStreamConnecti
 	stream_connection->state_failed = false;
 	stream_connection->should_stop = false;
 	stream_connection->remote_disconnected = false;
+	stream_connection->connection_lost = false;
 	stream_connection->remote_disconnect_reason = NULL;
 
 	return CHIAKI_ERR_SUCCESS;
@@ -139,7 +140,8 @@ CHIAKI_EXPORT void chiaki_stream_connection_fini(ChiakiStreamConnection *stream_
 static bool state_finished_cond_check(void *user)
 {
 	ChiakiStreamConnection *stream_connection = user;
-	return stream_connection->state_finished || stream_connection->should_stop || stream_connection->remote_disconnected;
+	return stream_connection->state_finished || stream_connection->should_stop || stream_connection->remote_disconnected
+		|| stream_connection->connection_lost;
 }
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_run(ChiakiStreamConnection *stream_connection, chiaki_socket_t *socket)
@@ -351,6 +353,11 @@ disconnect:
 		CHIAKI_LOGI(stream_connection->log, "StreamConnection closing after Remote disconnected");
 		err = CHIAKI_ERR_DISCONNECTED;
 	}
+	else if(stream_connection->connection_lost)
+	{
+		CHIAKI_LOGE(stream_connection->log, "StreamConnection lost the connection to the console");
+		err = CHIAKI_ERR_NETWORK;
+	}
 
 err_congestion_control:
 	chiaki_congestion_control_stop(&stream_connection->congestion_control);
@@ -406,6 +413,11 @@ static void stream_connection_takion_cb(ChiakiTakionEvent *event, void *user)
 			{
 				stream_connection->state_finished = event->type == CHIAKI_TAKION_EVENT_TYPE_CONNECTED;
 				stream_connection->state_failed = event->type == CHIAKI_TAKION_EVENT_TYPE_DISCONNECT;
+				chiaki_cond_signal(&stream_connection->state_cond);
+			}
+			else if(event->type == CHIAKI_TAKION_EVENT_TYPE_DISCONNECT)
+			{
+				stream_connection->connection_lost = true;
 				chiaki_cond_signal(&stream_connection->state_cond);
 			}
 			chiaki_mutex_unlock(&stream_connection->state_mutex);

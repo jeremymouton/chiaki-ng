@@ -153,6 +153,7 @@ typedef struct chiaki_takion_t
 	ChiakiGKCrypt *gkcrypt_remote; // if NULL (default), remote gmacs are IGNORED (!) and everything is expected to be unencrypted
 
 	ChiakiReorderQueue data_queue;
+	uint64_t data_gap_since_ms; // when data_queue began waiting on missing data, 0 while it isn't
 	ChiakiReorderQueue video_queue;
 	bool video_queue_initialized;
 	int64_t video_queue_head_wait_start_us;
@@ -277,6 +278,17 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_v7_av_packet_format_header(uint8_t *
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_v7_av_packet_parse(ChiakiTakionAVPacket *packet, ChiakiKeyState *key_state, uint8_t *buf, size_t buf_size);
 
 #define CHIAKI_TAKION_CONGESTION_PACKET_SIZE 0xf
+
+/**
+ * Stops the data queue waiting for data the console no longer resends. With the queue waiting on such
+ * a gap nothing behind it is delivered or acked, and rumble, trigger effects and stream messages
+ * stop for the rest of the session. Call after each push and pull-all.
+ *
+ * @param gap_since_ms state kept between calls, 0 at first
+ * @param delivered whether that pull-all returned anything
+ * @return how many missing sequence numbers were skipped; pull again if not 0
+ */
+CHIAKI_EXPORT uint64_t chiaki_takion_data_queue_skip_abandoned(ChiakiReorderQueue *queue, uint64_t *gap_since_ms, bool delivered, uint64_t now_ms);
 
 CHIAKI_EXPORT void chiaki_takion_format_congestion(uint8_t *buf, ChiakiTakionCongestionPacket *packet, uint64_t key_pos);
 
