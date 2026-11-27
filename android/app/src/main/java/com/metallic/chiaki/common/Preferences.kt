@@ -95,7 +95,7 @@ class Preferences(context: Context)
 	val fsrSharpnessKey get() = resources.getString(R.string.preferences_fsr_sharpness_key)
 	/** Percent, 0 to 100. */
 	var fsrSharpness
-		get() = sharedPreferences.getInt(fsrSharpnessKey, 80)
+		get() = sharedPreferences.getInt(fsrSharpnessKey, 85)
 		set(value) { sharedPreferences.edit().putInt(fsrSharpnessKey, value.coerceIn(0, 100)).apply() }
 
 	val buttonHapticEnabledKey get() = resources.getString(R.string.preferences_button_haptic_enabled_key)

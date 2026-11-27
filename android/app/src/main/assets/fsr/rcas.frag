@@ -19,14 +19,13 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 
-// FidelityFX FSR 1.0 RCAS with denoise, ported to OpenGL ES 3 at half precision. The lobe
-// comes from luma (stored in alpha by the copy pass) and sharpens all three channels: AMD's
-// per-channel limiter triples this work, which a Mali-G31 cannot afford at 1080p.
-// Denoise keeps compression noise in the stream from being sharpened.
+// FidelityFX FSR 1.0 RCAS, ported to OpenGL ES 3 at half precision. The lobe comes from luma
+// (stored in alpha by the copy pass) and sharpens all three channels: AMD's per-channel
+// limiter triples this work, which a Mali-G31 cannot afford at 1080p.
 precision mediump float;
 
 uniform sampler2D uSource; // screen-sized, luma in alpha
-uniform float uSharpness; // exp2(-stops); 1.0 is the most
+uniform float uSharpness; // scales the lobe: 0 leaves the picture as is, 1 is RCAS at 0 stops
 in highp vec2 vUv;
 out vec4 outColor;
 
@@ -49,9 +48,6 @@ void main()
 	float hitMin = min(mn4, e.a) / max(4.0 * mx4, 1.0 / 256.0);
 	float hitMax = (1.0 - max(mx4, e.a)) / min(4.0 * mn4 - 4.0, -1.0 / 256.0);
 	float lobe = max(-limit, min(max(-hitMin, hitMax), 0.0)) * uSharpness;
-
-	float range = max(mx4, e.a) - min(mn4, e.a);
-	lobe *= -0.5 * clamp(abs(0.25 * (b.a + d.a + f.a + h.a) - e.a) / max(range, 1.0 / 256.0), 0.0, 1.0) + 1.0;
 
 	outColor = vec4((lobe * (b.rgb + d.rgb + f.rgb + h.rgb) + e.rgb) / (4.0 * lobe + 1.0), 1.0);
 }

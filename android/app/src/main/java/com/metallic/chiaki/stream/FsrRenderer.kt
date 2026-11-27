@@ -19,7 +19,6 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import java.util.concurrent.CountDownLatch
-import kotlin.math.pow
 
 private const val TAG = "FsrRenderer"
 
@@ -67,7 +66,7 @@ class FsrRenderer(
 
 	private var outputWidth = 0
 	private var outputHeight = 0
-	private val sharpness = 2.0.pow(-2.0 * (1.0 - sharpnessPercent / 100.0)).toFloat()
+	private val sharpness = sharpnessPercent / 100f
 
 	private lateinit var display: EGLDisplay
 	private lateinit var context: EGLContext
