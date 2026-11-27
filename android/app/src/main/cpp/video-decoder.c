@@ -11,6 +11,10 @@
 #include <string.h>
 
 #define INPUT_BUFFER_TIMEOUT_MS 10
+// The Xiaomi TV box's decoder takes its input slots for about 300 ms while it allocates its
+// output buffers. Frames dropped then leave every later frame without its reference, so until
+// the first frame is decoded, wait for a slot instead.
+#define STARTUP_INPUT_BUFFER_TIMEOUT_MS 1000
 
 static void *android_chiaki_video_decoder_output_thread_func(void *user);
 
@@ -91,6 +95,8 @@ void android_chiaki_video_decoder_set_surface(AndroidChiakiVideoDecoder *decoder
 	CHIAKI_LOGI(decoder->log, "Initializing decoder with mime %s", mime);
 
 	decoder->codec = AMediaCodec_createDecoderByType(mime);
+	decoder->parameter_sets_sent = false;
+	__atomic_store_n(&decoder->decoding, false, __ATOMIC_RELEASE);
 	if(!decoder->codec)
 	{
 		CHIAKI_LOGE(decoder->log, "Failed to create AMediaCodec for mime type %s", mime);
@@ -139,6 +145,55 @@ beach:
 	chiaki_mutex_unlock(&decoder->codec_mutex);
 }
 
+/**
+ * Size of the parameter sets (VPS, SPS, PPS) leading an Annex B sample, up to its first slice
+ * or its end, or 0 when there is no SPS before it. Chiaki delivers them as a sample of their own.
+ */
+static size_t parameter_sets_size(const uint8_t *buf, size_t size, bool h265)
+{
+	bool sps = false;
+	for(size_t i = 0; i + 3 < size; i++)
+	{
+		if(buf[i] != 0 || buf[i + 1] != 0 || buf[i + 2] != 1)
+			continue;
+		uint8_t header = buf[i + 3];
+		int type = h265 ? (header >> 1) & 0x3f : header & 0x1f;
+		if(h265 ? type < 32 : (type >= 1 && type <= 5))
+		{
+			// The leading zero of a four-byte start code belongs to the slice.
+			size_t slice = i > 0 && buf[i - 1] == 0 ? i - 1 : i;
+			return sps ? slice : 0;
+		}
+		if(type == (h265 ? 33 : 7))
+			sps = true;
+		i += 2;
+	}
+	return sps ? size : 0;
+}
+
+/**
+ * The Amlogic HEVC decoder of the Xiaomi TV box rejects every frame of a stream whose parameter
+ * sets came in as ordinary input: a black picture. Queuing them as codec config, as Moonlight
+ * does, fixes that. Returns how much of [buf] went in that way.
+ */
+static size_t send_parameter_sets(AndroidChiakiVideoDecoder *decoder, uint8_t *buf, size_t buf_size, int64_t timeout_us)
+{
+	size_t size = parameter_sets_size(buf, buf_size, chiaki_codec_is_h265(decoder->target_codec));
+	if(!size)
+		return 0;
+	ssize_t index = AMediaCodec_dequeueInputBuffer(decoder->codec, timeout_us);
+	if(index < 0)
+		return 0;
+	size_t capacity;
+	uint8_t *codec_buf = AMediaCodec_getInputBuffer(decoder->codec, (size_t)index, &capacity);
+	if(size > capacity)
+		size = capacity;
+	memcpy(codec_buf, buf, size);
+	AMediaCodec_queueInputBuffer(decoder->codec, (size_t)index, 0, size, decoder->timestamp_cur++, AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG);
+	decoder->parameter_sets_sent = true;
+	return size;
+}
+
 bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, int32_t frames_lost, bool frame_recovered, void *user)
 {
 	bool r = true;
@@ -151,9 +206,17 @@ bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
 		goto beach;
 	}
 
+	int64_t timeout_us = (__atomic_load_n(&decoder->decoding, __ATOMIC_ACQUIRE) ? INPUT_BUFFER_TIMEOUT_MS : STARTUP_INPUT_BUFFER_TIMEOUT_MS) * 1000;
+	if(!decoder->parameter_sets_sent)
+	{
+		size_t sent = send_parameter_sets(decoder, buf, buf_size, timeout_us);
+		buf += sent;
+		buf_size -= sent;
+	}
+
 	while(buf_size > 0)
 	{
-		ssize_t codec_buf_index = AMediaCodec_dequeueInputBuffer(decoder->codec, INPUT_BUFFER_TIMEOUT_MS * 1000);
+		ssize_t codec_buf_index = AMediaCodec_dequeueInputBuffer(decoder->codec, timeout_us);
 		if(codec_buf_index < 0)
 		{
 			CHIAKI_LOGE(decoder->log, "Failed to get input buffer");
@@ -196,6 +259,7 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user)
 		if(status >= 0)
 		{
 			AMediaCodec_releaseOutputBuffer(decoder->codec, (size_t)status, info.size != 0);
+			__atomic_store_n(&decoder->decoding, true, __ATOMIC_RELEASE);
 			if(info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM)
 			{
 				CHIAKI_LOGI(decoder->log, "AMediaCodec reported EOS");
