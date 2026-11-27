@@ -81,19 +81,21 @@ if(APPLE)
 		include/macWakeSleep.h
 		src/macWakeSleep.cpp
 		src/framegen/metalframes.mm
-		src/framegen/cadence.cpp
-		src/framegen/framescheduler.cpp
 		src/framegen/framegen.qrc
 	)
-elseif(WIN32)
-	list(APPEND SOURCE_FILES
-		include/windowsWakeSleep.h
-		src/windowsWakeSleep.cpp
-		src/framegen/cadence.cpp
-		src/framegen/framescheduler.cpp
-		src/framegen/vulkanframes.cpp
-	)
+else()
+	list(APPEND SOURCE_FILES src/framegen/vulkanframes.cpp)
+	if(WIN32)
+		list(APPEND SOURCE_FILES
+			include/windowsWakeSleep.h
+			src/windowsWakeSleep.cpp
+		)
+	endif()
 endif()
+list(APPEND SOURCE_FILES
+	src/framegen/cadence.cpp
+	src/framegen/framescheduler.cpp
+)
 
 # The RTX Video SDK license forbids using it under an open-source license, so builds that
 # include it are for personal use and the SDK is never part of this source tree.
@@ -129,9 +131,6 @@ endif()
 add_library(placebo-libav-impl src/libav_impl.c)
 target_link_libraries(placebo-libav-impl PkgConfig::LIBPLACEBO FFMPEG::avcodec FFMPEG::avutil FFMPEG::avformat)
 target_link_libraries(chiaki PkgConfig::LIBPLACEBO placebo-libav-impl)
-if(APPLE OR WIN32)
-	target_compile_definitions(chiaki PRIVATE CHIAKI_FRAME_GENERATION)
-endif()
 # On macOS RIFE only builds into the frame generation benchmark; the app keeps its Metal engine.
 option(CHIAKI_ENABLE_RIFE "Build Windows Local Motion with ncnn Vulkan frame interpolation" OFF)
 if((WIN32 OR APPLE) AND CHIAKI_ENABLE_RIFE)
@@ -269,25 +268,23 @@ if(CHIAKI_ENABLE_TESTS)
         set(FRAME_ENGINE_SOURCES src/framegen/vulkanframes.cpp)
         set(FRAME_ENGINE_LIBRARIES PkgConfig::LIBPLACEBO)
     endif()
-    if(APPLE OR WIN32)
-        add_executable(chiaki-frame-generation-vulkan-test tests/framegeneration.cpp src/framegen/vulkanframes.cpp)
-        target_include_directories(chiaki-frame-generation-vulkan-test PRIVATE include src/framegen)
-        target_compile_definitions(chiaki-frame-generation-vulkan-test PRIVATE FRAME_ENGINE_VULKAN)
-        target_link_libraries(chiaki-frame-generation-vulkan-test PRIVATE Qt::Gui FFMPEG::avutil PkgConfig::LIBPLACEBO)
-        add_test(NAME frame-generation-vulkan COMMAND chiaki-frame-generation-vulkan-test)
-        set_tests_properties(frame-generation-vulkan PROPERTIES SKIP_RETURN_CODE 77)
-        add_executable(chiaki-frame-generation-bench tests/framegenbench.cpp src/framegen/vulkanframes.cpp
-            src/framegen/cadence.cpp)
-        target_include_directories(chiaki-frame-generation-bench PRIVATE include src/framegen)
-        target_link_libraries(chiaki-frame-generation-bench PRIVATE Qt::Gui FFMPEG::avutil PkgConfig::LIBPLACEBO)
-        if(TARGET chiaki-rife)
-            target_link_libraries(chiaki-frame-generation-bench PRIVATE chiaki-rife)
-        endif()
-        add_executable(chiaki-frame-cadence-test tests/framecadence.cpp src/framegen/cadence.cpp
-            src/framegen/framescheduler.cpp ${FRAME_ENGINE_SOURCES})
-        target_include_directories(chiaki-frame-cadence-test PRIVATE include src/framegen)
-        target_link_libraries(chiaki-frame-cadence-test PRIVATE chiaki-lib Qt::Gui FFMPEG::avutil ${FRAME_ENGINE_LIBRARIES})
-        add_test(NAME frame-cadence COMMAND chiaki-frame-cadence-test)
-        set_tests_properties(frame-cadence PROPERTIES SKIP_RETURN_CODE 77)
+    add_executable(chiaki-frame-generation-vulkan-test tests/framegeneration.cpp src/framegen/vulkanframes.cpp)
+    target_include_directories(chiaki-frame-generation-vulkan-test PRIVATE include src/framegen)
+    target_compile_definitions(chiaki-frame-generation-vulkan-test PRIVATE FRAME_ENGINE_VULKAN)
+    target_link_libraries(chiaki-frame-generation-vulkan-test PRIVATE Qt::Gui FFMPEG::avutil PkgConfig::LIBPLACEBO)
+    add_test(NAME frame-generation-vulkan COMMAND chiaki-frame-generation-vulkan-test)
+    set_tests_properties(frame-generation-vulkan PROPERTIES SKIP_RETURN_CODE 77)
+    add_executable(chiaki-frame-generation-bench tests/framegenbench.cpp src/framegen/vulkanframes.cpp
+        src/framegen/cadence.cpp)
+    target_include_directories(chiaki-frame-generation-bench PRIVATE include src/framegen)
+    target_link_libraries(chiaki-frame-generation-bench PRIVATE Qt::Gui FFMPEG::avutil PkgConfig::LIBPLACEBO)
+    if(TARGET chiaki-rife)
+        target_link_libraries(chiaki-frame-generation-bench PRIVATE chiaki-rife)
     endif()
+    add_executable(chiaki-frame-cadence-test tests/framecadence.cpp src/framegen/cadence.cpp
+        src/framegen/framescheduler.cpp ${FRAME_ENGINE_SOURCES})
+    target_include_directories(chiaki-frame-cadence-test PRIVATE include src/framegen)
+    target_link_libraries(chiaki-frame-cadence-test PRIVATE chiaki-lib Qt::Gui FFMPEG::avutil ${FRAME_ENGINE_LIBRARIES})
+    add_test(NAME frame-cadence COMMAND chiaki-frame-cadence-test)
+    set_tests_properties(frame-cadence PROPERTIES SKIP_RETURN_CODE 77)
 endif()

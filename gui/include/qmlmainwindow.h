@@ -170,12 +170,10 @@ public:
     void setPictureDetail(int strength);
     QJsonObject rtxVideoState() const;
     void setRtxVideoQuality(int quality);
-#ifdef CHIAKI_FRAME_GENERATION
     QJsonObject frameGenerationState() const;
     bool generatingFrames() const { return generation_rate.loadAcquire() > 0; }
     void setFrameGenerationTarget(int fps);
     void setFrameGenerationMethod(int value);
-#endif
     VideoPreset videoPreset() const;
     void setVideoPreset(VideoPreset mode);
 
@@ -379,13 +377,11 @@ private:
     Settings *settings = {};
     void presentOutputFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, qint64 decoder_delivery_us);
     double outputIntervalMs() const;
-#ifdef CHIAKI_FRAME_GENERATION
     std::unique_ptr<FrameScheduler> frame_generator;
     int display_hz = 0;
     QMetaObject::Connection refresh_connection;
     void refreshFrameGeneration();
     QAtomicInteger<int> generation_rate = 0;
-#endif
 
 #ifdef CHIAKI_HAVE_TV_MENU
     TvMenu *tv_menu = nullptr;

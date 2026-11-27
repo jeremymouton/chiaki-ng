@@ -1,8 +1,6 @@
 #include "qmlmainwindow.h"
 #include <QJsonArray>
-#ifdef CHIAKI_FRAME_GENERATION
 #include "framegen/framescheduler.h"
-#endif
 #ifdef CHIAKI_HAVE_TV_MENU
 #include "tvmenu.h"
 #endif
@@ -228,7 +226,6 @@ private:
         renderRate->setText(tr("%1 video FPS").arg(rate(current.rendered - baseline.rendered)));
         QString input = tr("Stream %1 fps").arg(rate(current.decoded - baseline.decoded));
         int displayHz = owner->screen() ? qRound(owner->screen()->refreshRate()) : 0;
-#ifdef CHIAKI_FRAME_GENERATION
         input += tr("  ·  Generated %1 fps").arg(rate(current.generated - baseline.generated));
         const auto motion = owner->frameGenerationState();
         if (motion.value("display").toInt() > 0) displayHz = motion.value("display").toInt();
@@ -244,7 +241,6 @@ private:
         } else if (!motion.isEmpty()) {
             input += tr("\nFrame gen off");
         }
-#endif
         if (displayHz > 0) input += tr(" · %1 Hz display").arg(displayHz);
         videoRates->setText(input);
         decoder->setText(backend->decoderDescription());
@@ -2530,10 +2526,8 @@ QmlMainWindow::QmlMainWindow(const StreamSessionConnectInfo &connect_info)
 QmlMainWindow::~QmlMainWindow()
 {
     Q_ASSERT(!placebo_swapchain);
-#ifdef CHIAKI_FRAME_GENERATION
     if (frame_generator) frame_generator->statusChanged = {};
     frame_generator.reset();
-#endif
 #ifdef CHIAKI_HAVE_TV_MENU
     delete tv_menu;
     tv_menu = nullptr;
@@ -2851,9 +2845,7 @@ StreamFrameCounts QmlMainWindow::streamFrameCounts() const
     StreamFrameCounts counts;
     counts.decoded = decoded_frame_count;
     counts.rendered = rendered_frame_count.loadRelaxed();
-#ifdef CHIAKI_FRAME_GENERATION
     if (frame_generator) counts.generated = frame_generator->generatedFrames();
-#endif
     return counts;
 }
 
@@ -2915,18 +2907,14 @@ void QmlMainWindow::beginPictureTrial()
 void QmlMainWindow::compareSavedPicture(bool saved)
 {
     settings->CompareSavedPicture(saved);
-#ifdef CHIAKI_FRAME_GENERATION
     if (frame_generator) refreshFrameGeneration();
-#endif
     updatePlacebo();
 }
 
 void QmlMainWindow::endPictureTrial(bool keep)
 {
     settings->EndPictureTrial(keep);
-#ifdef CHIAKI_FRAME_GENERATION
     if (frame_generator) refreshFrameGeneration();
-#endif
     updatePlacebo();
 }
 
@@ -2934,9 +2922,7 @@ void QmlMainWindow::setPictureSplit(int percent)
 {
     const int value = qBound(-1, percent, 100);
     if (picture_split.fetchAndStoreOrdered(value) == value) return;
-#ifdef CHIAKI_FRAME_GENERATION
     if (frame_generator) frame_generator->retainComparisonSource(value >= 0);
-#endif
     emit pictureSplitChanged();
     requestOverlayUpdate();
 }
@@ -3087,7 +3073,6 @@ bool QmlMainWindow::renderOriginalPicture(const pl_frame &source, const pl_frame
     if (!preparePictureTarget(gpu, original_picture, target, size, display.crop, display.color)) return false;
 
     const pl_frame *original = &source;
-#ifdef CHIAKI_FRAME_GENERATION
     pl_frame mapped{};
     if (const AVFrame *decoded = FrameScheduler::comparisonSource(pl_get_mapped_avframe(&source))) {
         pl_avframe_params map{};
@@ -3096,11 +3081,8 @@ bool QmlMainWindow::renderOriginalPicture(const pl_frame &source, const pl_frame
         if (!pl_map_avframe_ex(gpu, &mapped, &map)) return false;
         original = &mapped;
     }
-#endif
     const bool ok = pl_render_image(original_renderer, original, &target, &pl_render_fast_params);
-#ifdef CHIAKI_FRAME_GENERATION
     if (original == &mapped) pl_unmap_avframe(gpu, &mapped);
-#endif
     return ok;
 }
 
@@ -3161,9 +3143,7 @@ bool QmlMainWindow::renderPictureLens(const PictureLensState &lens, quint64 cont
     if (!lens_renderer) return false;
     const auto *mapped = pl_get_mapped_avframe(&source);
     const AVFrame *decoded = mapped;
-#ifdef CHIAKI_FRAME_GENERATION
     if (const auto *original = FrameScheduler::comparisonSource(mapped)) decoded = original;
-#endif
     const pl_frame *sample = &source;
     pl_frame temporary{};
     if (lens.mode == 2 || decoded != mapped) {
@@ -3247,12 +3227,10 @@ void QmlMainWindow::setVideoPreset(VideoPreset preset)
 void QmlMainWindow::setSettings(Settings *new_settings)
 {
     settings = new_settings;
-#ifdef CHIAKI_FRAME_GENERATION
     if (frame_generator) {
         frame_generator->reset();
         refreshFrameGeneration();
     }
-#endif
     picture_detail.storeRelaxed(settings->GetPictureDetail());
     rtx_quality.storeRelaxed(settings->GetRtxVideoQuality());
     setVideoPreset(static_cast<VideoPreset>(settings->GetPlaceboPreset()));
@@ -3321,7 +3299,6 @@ void QmlMainWindow::show()
         fullscreenTime();
     else
         setVisible(true);
-#ifdef CHIAKI_FRAME_GENERATION
     if (FrameEngine::supported() && !frame_generator) {
         frame_generator = std::make_unique<FrameScheduler>([this](ChiakiFfmpegFrame frame, int lost, qint64 delivery) {
             presentOutputFrame(frame, lost, delivery);
@@ -3335,7 +3312,6 @@ void QmlMainWindow::show()
         connect(this, &QWindow::screenChanged, this, screenChanged);
         screenChanged(screen());
     }
-#endif
 #ifdef CHIAKI_HAVE_TV_MENU
     tv_menu = new TvMenu(this, quick_item);
 #endif
@@ -3416,7 +3392,6 @@ bool QmlMainWindow::configuredFrameMixerEnabledForScheduling() const
     return frame_mixer_config(settings) != nullptr;
 }
 
-#ifdef CHIAKI_FRAME_GENERATION
 void QmlMainWindow::refreshFrameGeneration()
 {
     display_hz = FrameEngine::displayHz(screen(), reinterpret_cast<void *>(winId()));
@@ -3449,26 +3424,21 @@ void QmlMainWindow::setFrameGenerationTarget(int fps)
     settings->SetFrameGenerationTarget(fps);
     refreshFrameGeneration();
 }
-#endif
 
 double QmlMainWindow::outputIntervalMs() const
 {
-#ifdef CHIAKI_FRAME_GENERATION
     const int rate = generation_rate.loadAcquire();
     if (rate) return 1000.0 / rate;
-#endif
     return stream_configured_frame_interval_ms;
 }
 
 void QmlMainWindow::presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, qint64 decoder_delivery_us)
 {
     if (session && frame.frame && !startup_warmup_frame_active) ++decoded_frame_count;
-#ifdef CHIAKI_FRAME_GENERATION
     if (frame_generator && frame_generator->rate() && session && !startup_warmup_frame_active) {
         frame_generator->submit(frame, frames_lost, decoder_delivery_us);
         return;
     }
-#endif
     presentOutputFrame(frame, frames_lost, decoder_delivery_us);
 }
 
@@ -5638,9 +5608,7 @@ renderer_backend_ready:
     backend = new QmlBackend(settings, this);
     stats_overlay_widget = new StatsOverlayWidget(this, backend);
     connect(backend, &QmlBackend::sessionChanged, this, [this, exit_app_on_stream_exit](StreamSession *s) {
-#ifdef CHIAKI_FRAME_GENERATION
         if (frame_generator) frame_generator->reset();
-#endif
         setPictureSplit(-1);
         const bool preserve_startup_warmup = s && startup_warmup_preserve_next_session_change;
         startup_warmup_preserve_next_session_change = false;

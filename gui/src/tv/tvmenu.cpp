@@ -195,11 +195,9 @@ bool TvMenu::toggle()
         d->customEdited = false;
         d->savedZoom = d->trialZoom = d->window->zoomFactor();
         d->window->beginPictureTrial();
-#ifdef CHIAKI_FRAME_GENERATION
         const auto motion = d->window->frameGenerationState();
         d->savedMotion = d->trialMotion = motion.value("target").toInt();
         d->savedMethod = d->trialMethod = motion.value("method").toInt();
-#endif
         d->picture = true;
         d->window->grabInput();
         refresh();
@@ -392,10 +390,8 @@ void TvMenu::sendState()
         { "trialDetail", d->trialDetail }, { "savedMode", d->savedMode }, { "trialMode", d->trialMode },
         { "motionEdited", d->trialMotion != d->savedMotion || d->trialMethod != d->savedMethod }, { "lens", d->window->pictureLensMode() },
         { "split", d->window->pictureSplit() }, { "original", d->original } };
-#ifdef CHIAKI_FRAME_GENERATION
     const auto motion = d->window->frameGenerationState();
     if (!motion.isEmpty()) state.insert("motion", motion);
-#endif
     const auto rtx = d->window->rtxVideoState();
     if (!rtx.isEmpty()) state.insert("rtxVideo", rtx);
     d->view->evaluate(
@@ -468,7 +464,6 @@ void TvMenu::receive(const QJsonObject& m)
         d->window->setRtxVideoQuality(m["value"].toInt());
         return;
     }
-#ifdef CHIAKI_FRAME_GENERATION
     if (action == "frameGeneration" || action == "frameMethod") {
         if (d->picture) applyPicture(false);
         const int value = m["value"].toInt(-1);
@@ -484,7 +479,6 @@ void TvMenu::receive(const QJsonObject& m)
         }
         return;
     }
-#endif
     if (d->picture) {
         if (action == "split") {
             const int value = m["value"].toInt(-2);
