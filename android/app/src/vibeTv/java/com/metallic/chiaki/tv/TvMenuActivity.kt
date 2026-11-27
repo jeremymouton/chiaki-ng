@@ -350,21 +350,17 @@ class TvMenuActivity: ComponentActivity()
 					psn.signIn(code)
 				val token = psn.accessToken()
 				val accountId = psn.accountId ?: throw PsnSignInRequired()
-				val consoles = withContext(Dispatchers.IO) { PsnDevice.list(token) }
-				val console = consoles?.firstOrNull { it.name == host.name && it.remotePlayEnabled }
-				when
+				val console = withContext(Dispatchers.IO) { PsnDevice.list(token) }
+					.firstOrNull { it.name == host.name && it.remotePlayEnabled }
+				if(console != null)
 				{
-					consoles == null -> "Couldn't reach PSN. Check this TV's internet connection, then try again."
-					console == null -> "${host.label} isn't on this PSN account, or Remote Play is off on it."
-					else ->
-					{
-						runRegistration(host, { registerChoiceForm(host, psn.signedIn,
-							"Registering through PSN failed. Try again, or use a link code.") }) {
-							it.start(PsnRegistInfo(token, console.duid, accountId))
-						}
-						return@launch
+					runRegistration(host, { registerChoiceForm(host, psn.signedIn,
+						"Registering through PSN failed. Try again, or use a link code.") }) {
+						it.start(PsnRegistInfo(token, console.duid, accountId))
 					}
+					return@launch
 				}
+				"${host.label} isn't on this PSN account, or Remote Play is off on it."
 			}
 			catch(e: PsnSignInRequired)
 			{

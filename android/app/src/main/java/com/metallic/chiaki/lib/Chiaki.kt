@@ -4,6 +4,7 @@ import android.os.Parcelable
 import android.util.Log
 import android.view.Surface
 import kotlinx.parcelize.Parcelize
+import java.io.IOException
 import java.lang.Exception
 import java.net.InetSocketAddress
 import kotlin.math.abs
@@ -553,7 +554,7 @@ class PsnDevice(val duid: ByteArray, val name: String, val remotePlayEnabled: Bo
 {
 	companion object
 	{
-		/** Blocks on the network; null when PSN could not be asked. */
-		fun list(token: String) = ChiakiNative.psnDevices(token)?.toList()
+		/** Blocks on the network; throws [IOException] when PSN could not be asked. */
+		fun list(token: String) = ChiakiNative.psnDevices(token)?.toList() ?: throw IOException("PSN did not list the consoles")
 	}
 }

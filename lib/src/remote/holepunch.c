@@ -459,19 +459,19 @@ static ChiakiErrorCode send_response_ps(Session *session, uint8_t *req, chiaki_s
 static ChiakiErrorCode send_responseto_ps(Session *session, uint8_t *req, chiaki_socket_t *sock,
     Candidate *candidate, struct sockaddr *addr, socklen_t len);
 
-static char *ca_file;
+static char *psn_ca_file;
 
 CHIAKI_EXPORT void chiaki_holepunch_set_ca_file(const char *path)
 {
-    free(ca_file);
-    ca_file = strdup(path);
+    free(psn_ca_file);
+    psn_ca_file = strdup(path);
 }
 
 static CURL *psn_curl_init(void)
 {
     CURL *curl = curl_easy_init();
-    if(curl && ca_file)
-        curl_easy_setopt(curl, CURLOPT_CAINFO, ca_file);
+    if(curl && psn_ca_file)
+        curl_easy_setopt(curl, CURLOPT_CAINFO, psn_ca_file);
     return curl;
 }
 
@@ -2179,7 +2179,7 @@ static void* websocket_thread_func(void *user) {
         .canceled = websocket_recovery_canceled,
         .user = session,
         .deadline_ms = chiaki_time_now_monotonic_ms() + SESSION_CREATION_TIMEOUT_SEC * 1000,
-        .ca_file = ca_file,
+        .ca_file = psn_ca_file,
     };
     chiaki_thread_set_affinity(CHIAKI_THREAD_NAME_HOLEPUNCH);
 
@@ -2264,7 +2264,7 @@ ws_connect_attempt:
             if(schannel_aia)
                 aia_blob = chiaki_aia_blob_take(&aia_blob_len);
             else {
-                const char *ca_path = ca_file;
+                const char *ca_path = psn_ca_file;
                 CURLcode ca_info_res = ca_path ? CURLE_OK : curl_easy_getinfo(curl, CURLINFO_CAINFO, &ca_path);
                 FILE *ca_file = ca_path ? fopen(ca_path, "rb") : NULL;
                 if(ca_info_res == CURLE_OK && (!ca_path || ca_file))

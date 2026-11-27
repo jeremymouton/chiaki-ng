@@ -68,7 +68,7 @@ class PsnAccount(private val context: Context)
 
 	val accountId: ByteArray? get() = preferences.getString(ACCOUNT_ID, null)?.let { Base64.decode(it, Base64.DEFAULT) }
 
-	fun signOut() = preferences.edit().clear().apply()
+	private fun signOut() = preferences.edit().clear().apply()
 
 	/** Turns the code from the sign-in page's redirect into a stored sign-in. */
 	suspend fun signIn(code: String) = withContext(Dispatchers.IO) {

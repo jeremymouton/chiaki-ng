@@ -979,12 +979,10 @@ JNIEXPORT void JNICALL JNI_FCN(psnRegistStart)(JNIEnv *env, jobject obj, jobject
 	jclass result_class = E->GetObjectClass(env, result);
 	ChiakiErrorCode err = CHIAKI_ERR_INVALID_DATA;
 	AndroidChiakiRegist *regist = NULL;
-	AndroidChiakiPsnRegist *psn = calloc(1, sizeof(AndroidChiakiPsnRegist));
+	AndroidChiakiPsnRegist *psn = NULL;
 	if(E->GetArrayLength(env, duid_array) != sizeof(psn->duid) || E->GetArrayLength(env, account_id_array) != sizeof(psn->account_id))
-	{
-		free(psn);
 		goto beach;
-	}
+	psn = calloc(1, sizeof(AndroidChiakiPsnRegist));
 	if(!psn || chiaki_mutex_init(&psn->mutex, false) != CHIAKI_ERR_SUCCESS)
 	{
 		free(psn);
