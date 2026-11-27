@@ -66,6 +66,7 @@ private:
     double previousPts = 0, originPts = 0, lastPts = -1;
     qint64 jobUs = 0;
     qint64 originUs = 0;
+    qint64 lastArrivalUs = 0;
     qint64 retryAfterUs = 0;
     FrameGenerationMethod method = FrameGenerationMethod::Motion;
     int fps = 0;

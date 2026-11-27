@@ -49,6 +49,8 @@ struct Counts {
     int originals = 0;
     quint64 generated = 0;
     double longestGapMs = 0;
+    // How much later than the look-ahead after its timestamp the last picture was shown.
+    double lastLagMs = 0;
 };
 
 // One transport frame of the 60 Hz stream: the game's pan, how late it arrives, frames the decoder
@@ -62,7 +64,7 @@ struct Arrival {
 };
 
 // Submits 60 transport frames at their real 60 Hz times, as the decoder would.
-Counts play(int fps, const std::function<Arrival(int)>& at)
+Counts play(int fps, const std::function<Arrival(int)>& at, int frames = 60)
 {
     Counts counts;
     QElapsedTimer clock;
@@ -75,10 +77,11 @@ Counts play(int fps, const std::function<Arrival(int)>& at)
         if (lastShownUs >= 0 && shown > 150000)
             counts.longestGapMs = std::max(counts.longestGapMs, (shown - lastShownUs) / 1000.0);
         lastShownUs = shown;
+        counts.lastLagMs = shown / 1000.0 - frame.pts * 1000;
     });
     scheduler.setRate(fps);
     clock.start();
-    for (int i = 0; i < 60; ++i) {
+    for (int i = 0; i < frames; ++i) {
         const Arrival arrival = at(i);
         if (arrival.missing)
             continue;
@@ -87,7 +90,7 @@ Counts play(int fps, const std::function<Arrival(int)>& at)
             QCoreApplication::processEvents(QEventLoop::AllEvents, 1);
         scheduler.submit({ picture(arrival.pan, arrival.noise), pts, 1 / 60.0, false }, arrival.lost, 0);
     }
-    while (clock.nsecsElapsed() < 1300000000LL)
+    while (clock.nsecsElapsed() < frames * 1000000000LL / 60 + 300000000LL)
         QCoreApplication::processEvents(QEventLoop::AllEvents, 1);
     counts.generated = scheduler.generatedFrames();
     counts.originals -= int(counts.generated);
@@ -101,6 +104,13 @@ bool expectSmooth(const char* name, Counts counts, int minGenerated, double maxG
     std::printf("%s: %d source + %llu generated, longest gap %.1f ms\n", name, counts.originals, counts.generated,
         counts.longestGapMs);
     return int(counts.generated) >= minGenerated && counts.longestGapMs <= maxGapMs;
+}
+
+bool expectCaughtUp(const char* name, Counts counts, double maxLagMs)
+{
+    std::printf("%s: %d source + %llu generated, last picture %.1f ms late\n", name, counts.originals, counts.generated,
+        counts.lastLagMs);
+    return counts.lastLagMs <= maxLagMs;
 }
 
 bool expect(const char* name, Counts counts, int minOriginals, int maxOriginals, int minGenerated, int maxGenerated)
@@ -162,6 +172,10 @@ int main(int argc, char** argv)
             play(60, [](int i) { return Arrival { 0, 0, 0, false, (i / 2) % 2 ? 8 : 0 }; }), 29, 30, 0, 29)
         // The late frame holds the picture for its lateness plus the look-ahead, once.
         & expectSmooth("frame 50 ms late at 60",
-            play(60, [&](int i) { return Arrival { thirty(i), i >= 30 && i <= 32 ? 50 - (i - 30) * 17 : 0 }; }), 24, 75);
+            play(60, [&](int i) { return Arrival { thirty(i), i >= 30 && i <= 32 ? 50 - (i - 30) * 17 : 0 }; }), 24, 75)
+        // A Wi-Fi stall holds frames 20 to 39 for 333 ms and delivers them together; the frames after it
+        // must be shown on their normal schedule again, not 333 ms behind.
+        & expectCaughtUp("333 ms stall at 90",
+            play(90, [&](int i) { return Arrival { thirty(i), i >= 20 && i < 40 ? (40 - i) * 50 / 3 : 0 }; }, 90), 10);
     return ok ? 0 : 1;
 }
