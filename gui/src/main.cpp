@@ -105,7 +105,11 @@ int real_main(int argc, char *argv[])
 #endif
 		QGuiApplication::setDesktopFileName("chiaki-ng");
 
+	// On Windows, software compositing put the floating menu window on screen about twice in
+	// five seconds while its page drew at 60 fps, so animations there play as a slideshow.
+#ifndef Q_OS_WIN
 	qputenv("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu");
+#endif
 #if defined(Q_OS_WIN)
 	const size_t cSize = strlen(argv[0])+1;
 	wchar_t wc[cSize];
