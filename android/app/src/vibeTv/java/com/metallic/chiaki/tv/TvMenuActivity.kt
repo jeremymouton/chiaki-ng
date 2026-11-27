@@ -125,8 +125,6 @@ class TvMenuActivity: ComponentActivity()
 			.replace("/* EMBED_CATALOG */", catalog.toString())
 			.replace("asset:film", data("image/webp", "tv/assets/film.webp"))
 			.replace("asset:figtree", data("font/ttf", "tv/assets/figtree.ttf"))
-			.replace("<kbd>Enter</kbd>", "<kbd>OK</kbd>")
-			.replace("<kbd>Esc</kbd>", "<kbd>Back</kbd>")
 	}
 
 	private inner class Bridge

@@ -6,6 +6,7 @@ const pane = document.querySelector("#pane");
 const sampleFrame = document.querySelector("#sample-frame");
 const sampleHandle = document.querySelector("#sample-divider");
 const focusable = "button:not([disabled]),input:not([disabled])";
+const tvRemote = !!window.ChiakiAndroid;
 // Sections are the catalog's groups; Input is shown as Controls.
 const sections = ["Play", "Picture", "Motion", "Stream", "Sound", "Input", "Consoles", "General"];
 const liveSections = ["Picture", "Motion", "Sound"];
@@ -780,6 +781,8 @@ function drawRail() {
             button("Disconnect", "disconnect", "last", () => send("disconnect")));
         return;
     }
+    // A TV remote has no keys for this.
+    if (tvRemote && !state.controller) return;
     const hint = el("p", "shoulders last");
     hint.append(el("kbd", "", state.controller ? "L1" : "PgUp"), el("kbd", "", state.controller ? "R1" : "PgDn"),
         document.createTextNode("Change section"));
@@ -809,8 +812,8 @@ function drawPane() {
     hints.append(change);
     if (!state.controller) {
         const select = el("span"), back = el("span");
-        select.append(el("kbd", "", "Enter"), document.createTextNode("Select"));
-        back.append(el("kbd", "", "Esc"), document.createTextNode("Back"));
+        select.append(el("kbd", "", tvRemote ? "OK" : "Enter"), document.createTextNode("Select"));
+        back.append(el("kbd", "", tvRemote ? "Back" : "Esc"), document.createTextNode("Back"));
         hints.append(select, back);
     }
     const shortcuts = [state.pictureShortcut, state.menuShortcut].filter(Boolean);
