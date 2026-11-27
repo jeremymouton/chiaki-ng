@@ -180,6 +180,8 @@ public:
     Q_INVOKABLE void removeTvRoute(const QString &id);
     Q_INVOKABLE bool hasTvMenu() const;
     Q_INVOKABLE bool togglePictureMenu();
+    bool pictureMenuOpen() const;
+    void updateStatsOverlayGeometry();
     bool livePictureMovement() const;
     Q_INVOKABLE void grabInput();
     Q_INVOKABLE void releaseInput();
@@ -246,7 +248,6 @@ private:
     void scheduleUpdate(bool force, UpdateRequestReason reason);
     void scheduleBufferedUpdate();
     void scheduleBufferedUpdate(UpdateRequestReason reason);
-    void updateStatsOverlayGeometry();
     bool statsOverlayActive() const { return stats_overlay_visible; }
     void armQuickNeedSync(const char *reason);
     void scheduleRenderIfBacklog(UpdateRequestReason reason = UpdateRequestReason::PendingFrame);

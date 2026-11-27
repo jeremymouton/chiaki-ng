@@ -133,12 +133,12 @@ public:
         auto *panel = new QFrame(this);
         panel->setObjectName(QStringLiteral("statsPanel"));
         panel->setStyleSheet(QStringLiteral(
-            "#statsPanel { background: rgba(16,16,24,225); border-radius: 10px; }"
-            "QLabel { color: #dedeea; font-size: 13px; }"
-            "#renderRate { color: white; font-size: 22px; font-weight: bold; }"));
+            "#statsPanel { background: rgba(16,14,22,215); border-radius: 8px; }"
+            "QLabel { color: #dedeea; font-size: 11px; }"
+            "#renderRate { color: white; font-size: 15px; font-weight: bold; }"));
         auto *lines = new QVBoxLayout(panel);
-        lines->setContentsMargins(14, 9, 14, 10);
-        lines->setSpacing(2);
+        lines->setContentsMargins(10, 6, 10, 7);
+        lines->setSpacing(1);
         renderRate = new QLabel(panel);
         renderRate->setObjectName(QStringLiteral("renderRate"));
         videoRates = new QLabel(panel);
@@ -154,7 +154,6 @@ public:
         connect(owner, &QmlMainWindow::pictureStatsSampled, this, [this](const QString &text) {
             if (enabled && this->backend->qmlSession()) {
                 picture->setText(text);
-                picture->show();
                 syncGeometry();
             }
         }, Qt::QueuedConnection);
@@ -173,15 +172,23 @@ public:
     void syncGeometry()
     {
         if (!owner || !isVisible()) return;
+        // Play shows the rates and the network line; the rest appears while the picture menu
+        // is open, when it is being used to judge a setting.
+        const bool detailed = owner->pictureMenuOpen();
+        videoRates->setText(detailed ? rates + generation : rates);
+        decoder->setVisible(detailed);
+        queue->setVisible(detailed);
+        picture->setVisible(detailed && !picture->text().isEmpty());
         adjustSize();
-        move(owner->mapToGlobal(QPoint(16, 16)));
+        // Top right, under the Live picture button and clear of the menu's panel on the left.
+        move(owner->mapToGlobal(QPoint(owner->width() - width() - 16, 40)));
     }
 
 private:
     void updateVisibility()
     {
         sampleTimer.stop();
-        picture->hide();
+        picture->clear();
         if (!enabled || !backend || !backend->qmlSession()) {
             hide();
             return;
@@ -190,7 +197,8 @@ private:
         elapsed.start();
         owner->requestPictureStats();
         renderRate->setText(tr("— video FPS"));
-        videoRates->setText(tr("Measuring stream…"));
+        rates = tr("Measuring stream…");
+        generation.clear();
         decoder->setText(backend->decoderDescription());
         updateNetwork();
         winId();
@@ -224,9 +232,10 @@ private:
         if (ms <= 0) return;
         const auto rate = [ms](quint64 count) { return qRound(count * 1000.0 / ms); };
         renderRate->setText(tr("%1 video FPS").arg(rate(current.rendered - baseline.rendered)));
-        QString input = tr("Stream %1 fps").arg(rate(current.decoded - baseline.decoded));
+        rates = tr("Stream %1 fps  ·  Generated %2 fps")
+            .arg(rate(current.decoded - baseline.decoded)).arg(rate(current.generated - baseline.generated));
         int displayHz = owner->screen() ? qRound(owner->screen()->refreshRate()) : 0;
-        input += tr("  ·  Generated %1 fps").arg(rate(current.generated - baseline.generated));
+        QString input;
         const auto motion = owner->frameGenerationState();
         if (motion.value("display").toInt() > 0) displayHz = motion.value("display").toInt();
         const int target = motion.value("target").toInt();
@@ -242,7 +251,7 @@ private:
             input += tr("\nFrame gen off");
         }
         if (displayHz > 0) input += tr(" · %1 Hz display").arg(displayHz);
-        videoRates->setText(input);
+        generation = input;
         decoder->setText(backend->decoderDescription());
         baseline = current;
         updateNetwork();
@@ -255,6 +264,7 @@ private:
     QElapsedTimer elapsed;
     StreamFrameCounts baseline;
     bool enabled = false;
+    QString rates, generation;
     QLabel *renderRate, *videoRates, *decoder, *picture, *network, *queue, *drops;
 };
 
@@ -2762,6 +2772,15 @@ bool QmlMainWindow::togglePictureMenu()
         return tv_menu->toggle();
 #endif
     return false;
+}
+
+bool QmlMainWindow::pictureMenuOpen() const
+{
+#ifdef CHIAKI_HAVE_TV_MENU
+    return tv_menu && tv_menu->pictureOpen();
+#else
+    return false;
+#endif
 }
 
 bool QmlMainWindow::livePictureMovement() const

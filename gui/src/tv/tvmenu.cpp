@@ -284,6 +284,7 @@ void TvMenu::refresh()
         if (!d->suspended) d->view->evaluate("window.tvHidden()");
         d->view->focus(false);
     }
+    d->window->updateStatsOverlayGeometry();
 }
 
 void TvMenu::showView()
