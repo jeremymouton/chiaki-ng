@@ -81,10 +81,12 @@ Source: "{#MyAppPath}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#MyAppPath}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files
 
+[InstallDelete]
+; Steam's Add a Non-Steam Game listed chiaki.exe under this older shortcut's name
+Type: files; Name: "{group}\{#MyAppName} (OpenGL).lnk"
+
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
-; Switches the renderer to OpenGL for systems where Vulkan shows a blank window or crashes
-Name: "{group}\{#MyAppName} (OpenGL)"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--opengl"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
