@@ -23,7 +23,6 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.*
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.metallic.chiaki.R
-import com.metallic.chiaki.common.Preferences
 import com.metallic.chiaki.common.ext.viewModelFactory
 import com.metallic.chiaki.databinding.ActivityStreamBinding
 import com.metallic.chiaki.lib.Codec
@@ -36,7 +35,6 @@ import com.metallic.chiaki.touchcontrols.TouchpadOnlyFragment
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
-import kotlin.math.max
 
 private sealed class DialogContents
 private object StreamQuitDialog: DialogContents()
@@ -49,8 +47,6 @@ class StreamActivity : AppCompatActivity()
 	{
 		const val EXTRA_CONNECT_INFO = "connect_info"
 		private const val HIDE_UI_TIMEOUT_MS = 2000L
-		// Rumble updates come every 30 ms while it lasts; each pulse bridges to the next one.
-		private const val RUMBLE_PULSE_MS = 60L
 	}
 
 	private lateinit var viewModel: StreamViewModel
@@ -130,68 +126,6 @@ class StreamActivity : AppCompatActivity()
 		viewModel.session.attachToSurfaceView(binding.surfaceView, fsrSharpness)
 		viewModel.session.state.observe(this, Observer { this.stateChanged(it) })
 		adjustStreamViewAspect()
-
-		if(Preferences(this).rumbleEnabled)
-		{
-			val ownVibrator = getSystemService(VIBRATOR_SERVICE) as Vibrator
-			viewModel.session.rumbleState.observe(this, Observer {
-				rumble(ownVibrator, it.left.toInt(), it.right.toInt())
-			})
-		}
-	}
-
-	private fun rumble(ownVibrator: Vibrator, left: Int, right: Int)
-	{
-		// A TV has no vibrator of its own; the controllers do.
-		for(id in InputDevice.getDeviceIds())
-		{
-			val device = InputDevice.getDevice(id) ?: continue
-			if(device.sources and InputDevice.SOURCE_GAMEPAD != InputDevice.SOURCE_GAMEPAD)
-				continue
-			if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-				rumbleMotors(device.vibratorManager, left, right)
-			else
-				vibrate(device.vibrator, max(left, right))
-		}
-		vibrate(ownVibrator, max(left, right))
-	}
-
-	/** The PS5 drives the heavy left and light right motor separately; controllers list them in that order. */
-	@RequiresApi(Build.VERSION_CODES.S)
-	private fun rumbleMotors(manager: VibratorManager, left: Int, right: Int)
-	{
-		val ids = manager.vibratorIds
-		if(ids.isEmpty())
-			return
-		if(left == 0 && right == 0)
-		{
-			manager.cancel()
-			return
-		}
-		val combined = CombinedVibration.startParallel()
-		if(ids.size >= 2)
-		{
-			if(left > 0)
-				combined.addVibrator(ids[0], VibrationEffect.createOneShot(RUMBLE_PULSE_MS, left))
-			if(right > 0)
-				combined.addVibrator(ids[1], VibrationEffect.createOneShot(RUMBLE_PULSE_MS, right))
-		}
-		else
-			combined.addVibrator(ids[0], VibrationEffect.createOneShot(RUMBLE_PULSE_MS, max(left, right)))
-		manager.vibrate(combined.combine())
-	}
-
-	private fun vibrate(vibrator: Vibrator, amplitude: Int)
-	{
-		if(!vibrator.hasVibrator())
-			return
-		vibrator.cancel()
-		if(amplitude == 0)
-			return
-		if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-			vibrator.vibrate(VibrationEffect.createOneShot(RUMBLE_PULSE_MS, amplitude))
-		else
-			vibrator.vibrate(RUMBLE_PULSE_MS)
 	}
 
 	private var controlsJob: Job? = null
