@@ -25,12 +25,9 @@ def syncTvMenuAssets = tasks.register("syncTvMenuAssets", Sync) {
     from("../../gui/src/tv") {
         include "index.html", "menu.js", "settings.json", "build.css",
                 "assets/film.webp", "assets/figtree.ttf", "assets/Figtree-LICENSE.txt", "assets/CREDITS.txt"
+        into "tv"
     }
-    into new File(tvMenuAssets, "tv")
-}
-tasks.configureEach {
-    if(it.name == "mergeVibeTvAssets")
-        it.dependsOn(syncTvMenuAssets)
+    into tvMenuAssets
 }
 
 android {
@@ -101,6 +98,10 @@ android {
         }
         vibeTv {
             initWith debug
+            // A debuggable app runs its own code and the WebView's uncompiled, and its native code
+            // builds without optimisation: a 6 s menu start on the Chromecast and a busy CPU while streaming.
+            debuggable false
+            jniDebuggable false
             applicationIdSuffix ".vibe.tv"
             manifestPlaceholders.chiakiApplicationLabel = "ChiakiVibe TV"
             matchingFallbacks = ['debug']
@@ -110,7 +111,7 @@ android {
         }
     }
 
-    sourceSets.vibeTv.assets.srcDir(tvMenuAssets)
+    sourceSets.vibeTv.assets.srcDir(syncTvMenuAssets)
 
     Properties properties = new Properties()
     def propertiesFile = file("../local.properties")
