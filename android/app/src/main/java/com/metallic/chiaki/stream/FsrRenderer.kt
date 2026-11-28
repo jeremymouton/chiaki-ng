@@ -134,14 +134,18 @@ class FsrRenderer(
 		display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
 		val version = IntArray(2)
 		check(EGL14.eglInitialize(display, version, 0, version, 1)) { "eglInitialize failed" }
-		val configs = arrayOfNulls<EGLConfig>(1)
+		val configs = arrayOfNulls<EGLConfig>(32)
 		val count = IntArray(1)
 		EGL14.eglChooseConfig(display, intArrayOf(
 			EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8,
 			EGL14.EGL_RENDERABLE_TYPE, EGLExt.EGL_OPENGL_ES3_BIT_KHR,
 			EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
-			EGL14.EGL_NONE), 0, configs, 0, 1, count, 0)
-		val config = configs[0]?.takeIf { count[0] > 0 } ?: error("No OpenGL ES 3 config")
+			EGL14.EGL_NONE), 0, configs, 0, configs.size, count, 0)
+		// EGL lists deeper configs first. The Chromecast's display controller can't show a 10-bit
+		// buffer itself, so SurfaceFlinger would composite every frame on the GPU the pass needs.
+		val config = configs.take(count[0]).firstOrNull { it != null &&
+			intArrayOf(EGL14.EGL_RED_SIZE, EGL14.EGL_GREEN_SIZE, EGL14.EGL_BLUE_SIZE).all { size -> attribute(it, size) == 8 } }
+			?: error("No 8-bit OpenGL ES 3 config")
 		context = EGL14.eglCreateContext(display, config, EGL14.EGL_NO_CONTEXT,
 			intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0)
 		check(context != EGL14.EGL_NO_CONTEXT) { "eglCreateContext failed: ${EGL14.eglGetError()}" }
@@ -168,6 +172,13 @@ class FsrRenderer(
 		surfaceTexture = SurfaceTexture(externalTexture)
 		surfaceTexture.setOnFrameAvailableListener({ draw() }, handler)
 		input = Surface(surfaceTexture)
+	}
+
+	private fun attribute(config: EGLConfig, name: Int): Int
+	{
+		val value = IntArray(1)
+		EGL14.eglGetConfigAttrib(display, config, name, value, 0)
+		return value[0]
 	}
 
 	private fun resizeCopy(width: Int, height: Int)
