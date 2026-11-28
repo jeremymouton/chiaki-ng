@@ -168,8 +168,9 @@ typedef struct android_chiaki_session_t
 } AndroidChiakiSession;
 
 // PS5 games send their rumble only as DualSense haptics audio, so it is turned into rumble
-// the way the desktop client does at its default intensity: the mean absolute sample times
-// two, over three 10 ms frames, with near-silence dropped.
+// the way the desktop client does at its Weak intensity: half the mean absolute sample times
+// two, over three 10 ms frames, with near-silence dropped. Every batch is sent while it
+// rumbles: the PS5 sends nothing after a menu tick, so rumble stops when the batches do.
 #define HAPTICS_FRAMES_PER_RUMBLE 3
 #define HAPTICS_MIN_STRENGTH 100
 
@@ -193,14 +194,14 @@ static void android_chiaki_haptics_frame_cb(uint8_t *buf, size_t buf_size, void 
 	session->haptics_strength_sum += strength > HAPTICS_MIN_STRENGTH ? strength : 0;
 	if(++session->haptics_frames < HAPTICS_FRAMES_PER_RUMBLE)
 		return;
-	uint32_t mean = session->haptics_strength_sum / HAPTICS_FRAMES_PER_RUMBLE;
+	uint32_t mean = session->haptics_strength_sum / HAPTICS_FRAMES_PER_RUMBLE / 2;
 	session->haptics_frames = 0;
 	session->haptics_strength_sum = 0;
 
 	uint8_t amplitude = mean >= UINT16_MAX ? UINT8_MAX : (uint8_t)(mean / 257);
 	if(mean > 0 && amplitude == 0)
 		amplitude = 1;
-	if(amplitude == session->rumble_sent)
+	if(!amplitude && !session->rumble_sent)
 		return;
 	session->rumble_sent = amplitude;
 

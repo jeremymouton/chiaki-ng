@@ -49,6 +49,8 @@ class StreamActivity : AppCompatActivity()
 	{
 		const val EXTRA_CONNECT_INFO = "connect_info"
 		private const val HIDE_UI_TIMEOUT_MS = 2000L
+		// Rumble updates come every 30 ms while it lasts; each pulse bridges to the next one.
+		private const val RUMBLE_PULSE_MS = 60L
 	}
 
 	private lateinit var viewModel: StreamViewModel
@@ -170,12 +172,12 @@ class StreamActivity : AppCompatActivity()
 		if(ids.size >= 2)
 		{
 			if(left > 0)
-				combined.addVibrator(ids[0], VibrationEffect.createOneShot(1000, left))
+				combined.addVibrator(ids[0], VibrationEffect.createOneShot(RUMBLE_PULSE_MS, left))
 			if(right > 0)
-				combined.addVibrator(ids[1], VibrationEffect.createOneShot(1000, right))
+				combined.addVibrator(ids[1], VibrationEffect.createOneShot(RUMBLE_PULSE_MS, right))
 		}
 		else
-			combined.addVibrator(ids[0], VibrationEffect.createOneShot(1000, max(left, right)))
+			combined.addVibrator(ids[0], VibrationEffect.createOneShot(RUMBLE_PULSE_MS, max(left, right)))
 		manager.vibrate(combined.combine())
 	}
 
@@ -187,9 +189,9 @@ class StreamActivity : AppCompatActivity()
 		if(amplitude == 0)
 			return
 		if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-			vibrator.vibrate(VibrationEffect.createOneShot(1000, amplitude))
+			vibrator.vibrate(VibrationEffect.createOneShot(RUMBLE_PULSE_MS, amplitude))
 		else
-			vibrator.vibrate(1000)
+			vibrator.vibrate(RUMBLE_PULSE_MS)
 	}
 
 	private var controlsJob: Job? = null
