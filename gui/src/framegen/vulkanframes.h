@@ -4,6 +4,7 @@
 #include <vector>
 
 class QScreen;
+typedef const struct pl_vulkan_t* pl_vulkan;
 
 // The Metal interpolation ported to Vulkan compute through libplacebo, for platforms without Metal.
 class VulkanFrames {
@@ -13,6 +14,10 @@ public:
     static bool supported();
     static bool accepts(const AVFrame* frame);
     static int displayHz(QScreen* screen, void* windowView);
+    // Work on this device instead of one of the engine's own, so that Vulkan-decoded frames come in and
+    // generated frames go out without leaving the GPU. The device must outlive the engine.
+    void useDevice(pl_vulkan vk);
+    bool keepsFramesOnGpu(FrameGenerationMethod method) const;
     std::vector<VideoFrameRef> interpolate(
         const VideoFrameRef& previous, const VideoFrameRef& current, int multiplier,
         FrameGenerationMethod method = FrameGenerationMethod::Motion, double frameBudget = 0,

@@ -3322,6 +3322,10 @@ void QmlMainWindow::show()
         frame_generator = std::make_unique<FrameScheduler>([this](ChiakiFfmpegFrame frame, int lost, qint64 delivery) {
             presentOutputFrame(frame, lost, delivery);
         });
+#ifndef __APPLE__
+        if (render_backend == RenderBackend::Vulkan && placebo_vulkan)
+            frame_generator->useDevice(placebo_vulkan);
+#endif
         frame_generator->statusChanged = [this] { emit frameGenerationChanged(); };
         auto screenChanged = [this](QScreen *s) {
             disconnect(refresh_connection);
@@ -3418,6 +3422,7 @@ void QmlMainWindow::refreshFrameGeneration()
     const int rate = limit >= 60 ? limit : 0;
     frame_generator->setRate(rate, settings->GetFrameGenerationMethod());
     generation_rate.storeRelease(rate);
+    generating_on_gpu.storeRelease(rate && frame_generator->keepsFramesOnGpu() ? 1 : 0);
     emit frameGenerationChanged();
 }
 

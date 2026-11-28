@@ -7,6 +7,11 @@
 #include <libplacebo/dispatch.h>
 #include <libplacebo/shaders/custom.h>
 #include <libplacebo/vulkan.h>
+#define PL_LIBAV_IMPLEMENTATION 0
+#include <libplacebo/utils/libav.h>
+extern "C" {
+#include <libavutil/hwcontext_vulkan.h>
+}
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -90,6 +95,13 @@ const char* downsampleBody = R"(
     float v = texelFetch(SRC, min(p, last), 0).r + texelFetch(SRC, min(p + ivec2(1, 0), last), 0).r
         + texelFetch(SRC, min(p + ivec2(0, 1), last), 0).r + texelFetch(SRC, min(p + ivec2(1, 1), last), 0).r;
     imageStore(DST, gid, vec4(v * 0.25));
+)";
+
+// Copies a plane between GPU images; gain brings 10-bit samples to the 16-bit range of an uploaded P010 plane.
+const char* copyBody = R"(
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(gid, imageSize(DST)))) return;
+    imageStore(DST, gid, texelFetch(SRC, gid, 0) * gain);
 )";
 
 const char* estimateBody = R"(
@@ -526,11 +538,20 @@ struct Layout {
     float lumaScale = 1, quantum = 0;
 };
 
+// The layout of the picture itself: a Vulkan frame's software format, or the frame's own.
+AVPixelFormat pictureFormat(const AVFrame* f)
+{
+    if (f->format != AV_PIX_FMT_VULKAN)
+        return AVPixelFormat(f->format);
+    return f->hw_frames_ctx ? reinterpret_cast<const AVHWFramesContext*>(f->hw_frames_ctx->data)->sw_format : AV_PIX_FMT_NONE;
+}
+
 // Mirrors the Metal layout: P010 keeps ten bits at the top of each word, planar 10-bit at the bottom.
 bool describe(pl_gpu gpu, const AVFrame* f, Layout& layout)
 {
-    const bool p010 = f->format == AV_PIX_FMT_P010LE, planar10 = f->format == AV_PIX_FMT_YUV420P10LE;
-    const bool wide = p010 || planar10, packed = p010 || f->format == AV_PIX_FMT_NV12;
+    const AVPixelFormat format = pictureFormat(f);
+    const bool p010 = format == AV_PIX_FMT_P010LE, planar10 = format == AV_PIX_FMT_YUV420P10LE;
+    const bool wide = p010 || planar10, packed = p010 || format == AV_PIX_FMT_NV12;
     layout.count = packed ? 2 : 3;
     layout.lumaScale = planar10 ? 65535.f / 1023.f : 1.f;
     layout.quantum = p010 ? 64.f / 65535.f : 0.f;
@@ -542,6 +563,20 @@ bool describe(pl_gpu gpu, const AVFrame* f, Layout& layout)
             return false;
         layout.planes[i] = { format, i ? (f->width + 1) / 2 : f->width, i ? (f->height + 1) / 2 : f->height,
                              (wide ? 2 : 1) * (rg ? 2 : 1) };
+    }
+    return true;
+}
+
+// Compute shaders and the formats every pass reads and writes.
+bool runsOn(pl_gpu gpu)
+{
+    if (!gpu->glsl.compute)
+        return false;
+    const auto needed = pl_fmt_caps(PL_FMT_CAP_SAMPLEABLE | PL_FMT_CAP_LINEAR | PL_FMT_CAP_STORABLE);
+    for (const char* name : { "r8", "rg8", "r16", "rg16", "rgba16f" }) {
+        pl_fmt format = pl_find_named_fmt(gpu, name);
+        if (!format || (format->caps & needed) != needed)
+            return false;
     }
     return true;
 }
@@ -630,7 +665,14 @@ Context& context()
 struct VulkanFrames::Impl {
     pl_gpu gpu = nullptr;
     pl_dispatch dispatch = nullptr;
+    // The window's device, shared with the decoder and renderer, so frames never leave the GPU.
+    pl_vulkan shared = nullptr;
+    pl_dispatch sharedDispatch = nullptr;
     pl_tex source[2][3] {}, pyramid[2][levels - 1] {}, coarse[2] {}, coherent[2] {}, fine[2] {}, output[7][3] {};
+    pl_tex mapping[4] {};
+    // The newer frame of the last pair, whose textures serve as the older frame of the next one.
+    std::weak_ptr<AVFrame> lastCurrent;
+    AVBufferRef* outputFrames = nullptr;
     pl_buf decision = nullptr;
     std::atomic<const char*> interpolator = nullptr;
     bool neural = true;
@@ -666,15 +708,25 @@ struct VulkanFrames::Impl {
             }
             for (auto& planes : output)
                 for (auto& t : planes) pl_tex_destroy(gpu, &t);
+            for (auto& t : mapping) pl_tex_destroy(gpu, &t);
             pl_buf_destroy(gpu, &decision);
         }
+        pl_dispatch_destroy(&sharedDispatch);
+        av_buffer_unref(&outputFrames);
     }
 
     bool prepare()
     {
-        const auto& shared = context();
-        dispatch = shared.dispatch;
-        gpu = dispatch ? shared.vk->gpu : nullptr;
+        if (shared) {
+            if (!sharedDispatch && shared->gpu->glsl.compute)
+                sharedDispatch = pl_dispatch_create(context().log, shared->gpu);
+            dispatch = sharedDispatch;
+            gpu = dispatch ? shared->gpu : nullptr;
+            return dispatch;
+        }
+        const auto& own = context();
+        dispatch = own.dispatch;
+        gpu = dispatch ? own.vk->gpu : nullptr;
         return dispatch;
     }
 
@@ -722,7 +774,64 @@ struct VulkanFrames::Impl {
 
     pl_tex level(int which, int n) { return n ? pyramid[which][n - 1] : source[which][0]; }
 
+    bool onThisDevice(const AVFrame* f)
+    {
+        const auto* frames = reinterpret_cast<const AVHWFramesContext*>(f->hw_frames_ctx->data);
+        return shared && reinterpret_cast<const AVVulkanDeviceContext*>(frames->device_ctx->hwctx)->act_dev == shared->device;
+    }
+
+    // Maps a Vulkan frame and takes its images over from FFmpeg until unmap(), as the renderer does.
+    bool map(const AVFrame* f, pl_frame& mapped)
+    {
+        pl_avframe_params params {};
+        params.frame = f;
+        params.tex = mapping;
+        if (!pl_map_avframe_ex(gpu, &mapped, &params))
+            return false;
+        if (!mapped.acquire || mapped.acquire(gpu, &mapped))
+            return true;
+        unmap(mapped);
+        return false;
+    }
+
+    void unmap(pl_frame& mapped)
+    {
+        if (mapped.release)
+            mapped.release(gpu, &mapped);
+        pl_unmap_avframe(gpu, &mapped);
+    }
+
+    bool copyPlanes(const AVFrame* f, const Layout& layout, int which)
+    {
+        pl_frame mapped {};
+        if (!onThisDevice(f) || !map(f, mapped))
+            return false;
+        bool ok = mapped.num_planes == layout.count;
+        for (int i = 0; ok && i < layout.count; ++i) {
+            const auto& p = layout.planes[i];
+            const pl_tex src = mapped.planes[i].texture;
+            // A two-plane 10-bit image samples as v / 1023, an uploaded P010 word as (v << 6) / 65535.
+            const float gain = src->params.format->component_depth[0] == 10 ? 1023.f * 64.f / 65535.f : 1.f;
+            ok = texture(source[which][i], p.width, p.height, p.format, false, false)
+                && run(nullptr, copyBody, { sampled("SRC", src, false), image("DST", source[which][i]) },
+                       { variable(pl_var_float("gain"), &gain) }, p.width, p.height);
+        }
+        unmap(mapped);
+        return ok;
+    }
+
     bool upload(int which, const AVFrame* f, const Layout& layout)
+    {
+        if (f->format == AV_PIX_FMT_VULKAN) {
+            if (!copyPlanes(f, layout, which))
+                return false;
+        } else if (!uploadPlanes(which, f, layout)) {
+            return false;
+        }
+        return buildPyramid(which, layout);
+    }
+
+    bool uploadPlanes(int which, const AVFrame* f, const Layout& layout)
     {
         for (int i = 0; i < layout.count; ++i) {
             const auto& p = layout.planes[i];
@@ -736,6 +845,11 @@ struct VulkanFrames::Impl {
             if (!pl_tex_upload(gpu, &transfer))
                 return false;
         }
+        return true;
+    }
+
+    bool buildPyramid(int which, const Layout& layout)
+    {
         const auto& luma = layout.planes[0];
         for (int n = 1; n < levels; ++n) {
             if (!texture(pyramid[which][n - 1], std::max(1, luma.width >> n), std::max(1, luma.height >> n),
@@ -796,6 +910,52 @@ struct VulkanFrames::Impl {
         return true;
     }
 
+    // A pool of Vulkan frames like the decoder's, with one image per plane so they can take
+    // the generated planes as storage images.
+    bool outputPool(const AVFrame* source)
+    {
+        const auto* sourceFrames = reinterpret_cast<const AVHWFramesContext*>(source->hw_frames_ctx->data);
+        if (outputFrames) {
+            const auto* frames = reinterpret_cast<const AVHWFramesContext*>(outputFrames->data);
+            if (frames->device_ctx == sourceFrames->device_ctx && frames->sw_format == sourceFrames->sw_format
+                && frames->width == source->width && frames->height == source->height)
+                return true;
+            av_buffer_unref(&outputFrames);
+        }
+        outputFrames = av_hwframe_ctx_alloc(sourceFrames->device_ref);
+        if (!outputFrames)
+            return false;
+        auto* frames = reinterpret_cast<AVHWFramesContext*>(outputFrames->data);
+        frames->format = AV_PIX_FMT_VULKAN;
+        frames->sw_format = sourceFrames->sw_format;
+        frames->width = source->width;
+        frames->height = source->height;
+        reinterpret_cast<AVVulkanFramesContext*>(frames->hwctx)->flags = AV_VK_FRAME_FLAG_DISABLE_MULTIPLANE;
+        if (av_hwframe_ctx_init(outputFrames) < 0) {
+            av_buffer_unref(&outputFrames);
+            return false;
+        }
+        return true;
+    }
+
+    VideoFrameRef gpuFrame(const AVFrame* source, const Layout& layout, int phase)
+    {
+        auto frame = ownVideoFrame(av_frame_alloc());
+        if (!frame || !outputPool(source) || av_hwframe_get_buffer(outputFrames, frame.get(), 0) < 0
+            || av_frame_copy_props(frame.get(), source) < 0)
+            return {};
+        pl_frame mapped {};
+        if (!map(frame.get(), mapped))
+            return {};
+        const float gain = 1;
+        bool ok = mapped.num_planes == layout.count;
+        for (int i = 0; ok && i < layout.count; ++i)
+            ok = run(nullptr, copyBody, { sampled("SRC", output[phase][i], false), image("DST", mapped.planes[i].texture) },
+                     { variable(pl_var_float("gain"), &gain) }, layout.planes[i].width, layout.planes[i].height);
+        unmap(mapped);
+        return ok ? frame : VideoFrameRef {};
+    }
+
     VideoFrameRef download(const AVFrame* source, const Layout& layout, int phase)
     {
         auto frame = ownVideoFrame(av_frame_alloc());
@@ -825,28 +985,40 @@ VulkanFrames::VulkanFrames(bool allowNeural)
 }
 VulkanFrames::~VulkanFrames() = default;
 
+void VulkanFrames::useDevice(pl_vulkan vk)
+{
+    const bool neural = d->neural;
+    d = std::make_unique<Impl>();
+    d->neural = neural;
+    d->shared = vk;
+}
+
+bool VulkanFrames::keepsFramesOnGpu(FrameGenerationMethod method) const
+{
+#ifdef CHIAKI_RIFE
+    // RIFE reads its input from system memory.
+    if (d->neural && method == FrameGenerationMethod::Motion)
+        return false;
+#endif
+    return d->shared && runsOn(d->shared->gpu);
+}
+
 bool VulkanFrames::supported()
 {
-    static const bool ok = [] {
-        const auto& shared = context();
-        if (!shared.dispatch)
-            return false;
-        const auto needed = pl_fmt_caps(PL_FMT_CAP_SAMPLEABLE | PL_FMT_CAP_LINEAR | PL_FMT_CAP_STORABLE);
-        for (const char* name : { "r8", "rg8", "r16", "rg16", "rgba16f" }) {
-            pl_fmt format = pl_find_named_fmt(shared.vk->gpu, name);
-            if (!format || (format->caps & needed) != needed)
-                return false;
-        }
-        return true;
-    }();
+    static const bool ok = context().dispatch && runsOn(context().vk->gpu);
     return ok;
 }
 
 bool VulkanFrames::accepts(const AVFrame* f)
 {
-    return f && f->width > 0 && f->width <= 1920 && f->height > 0 && f->height <= 1080
-        && (f->format == AV_PIX_FMT_NV12 || f->format == AV_PIX_FMT_YUV420P || f->format == AV_PIX_FMT_YUVJ420P
-            || f->format == AV_PIX_FMT_P010LE || f->format == AV_PIX_FMT_YUV420P10LE);
+    if (!f || f->width <= 0 || f->width > 1920 || f->height <= 0 || f->height > 1080)
+        return false;
+    const AVPixelFormat format = pictureFormat(f);
+    // A Vulkan frame's planes are read from their top-left corner.
+    if (f->format == AV_PIX_FMT_VULKAN)
+        return !f->crop_left && !f->crop_top && (format == AV_PIX_FMT_NV12 || format == AV_PIX_FMT_P010LE);
+    return format == AV_PIX_FMT_NV12 || format == AV_PIX_FMT_YUV420P || format == AV_PIX_FMT_YUVJ420P
+        || format == AV_PIX_FMT_P010LE || format == AV_PIX_FMT_YUV420P10LE;
 }
 
 int VulkanFrames::displayHz(QScreen* screen, void*)
@@ -921,11 +1093,22 @@ std::vector<VideoFrameRef> VulkanFrames::interpolate(const VideoFrameRef& previo
     Layout layout;
     std::lock_guard<std::mutex> guard(context().lock);
     if (!accepts(previous.get()) || !accepts(current.get()) || previous->width != current->width
-        || previous->height != current->height || previous->format != current->format || multiplier < 2
-        || multiplier > 8 || !validFrameGenerationMethod(int(method)) || !d->prepare()
-        || !describe(d->gpu, current.get(), layout) || !d->upload(0, previous.get(), layout)
-        || !d->upload(1, current.get(), layout))
+        || previous->height != current->height || previous->format != current->format
+        || pictureFormat(previous.get()) != pictureFormat(current.get()) || multiplier < 2 || multiplier > 8
+        || !validFrameGenerationMethod(int(method)) || !d->prepare() || !describe(d->gpu, current.get(), layout))
         return {};
+    if (d->lastCurrent.lock() == previous) {
+        for (int i = 0; i < 3; ++i)
+            std::swap(d->source[0][i], d->source[1][i]);
+        for (int n = 0; n < levels - 1; ++n)
+            std::swap(d->pyramid[0][n], d->pyramid[1][n]);
+    } else if (!d->upload(0, previous.get(), layout)) {
+        return {};
+    }
+    d->lastCurrent.reset();
+    if (!d->upload(1, current.get(), layout))
+        return {};
+    d->lastCurrent = current;
 
     const int width = current->width, height = current->height;
     const float lsize[2] = { float(width), float(height) };
@@ -964,7 +1147,7 @@ std::vector<VideoFrameRef> VulkanFrames::interpolate(const VideoFrameRef& previo
         const float phase = float(k) / multiplier;
         for (int i = 0; i < layout.count; ++i) {
             const auto& p = layout.planes[i];
-            if (!d->texture(d->output[k - 1][i], p.width, p.height, p.format, false, true))
+            if (!d->texture(d->output[k - 1][i], p.width, p.height, p.format, false, current->format != AV_PIX_FMT_VULKAN))
                 return {};
             const auto vars = std::vector<pl_shader_var> { variable(pl_var_float("phaseT"), &phase),
                                                            variable(pl_var_float("quantum"), &layout.quantum),
@@ -1004,7 +1187,8 @@ std::vector<VideoFrameRef> VulkanFrames::interpolate(const VideoFrameRef& previo
             result.push_back(2 * k < multiplier ? previous : current);
             continue;
         }
-        auto frame = d->download(current.get(), layout, k - 1);
+        auto frame = current->format == AV_PIX_FMT_VULKAN ? d->gpuFrame(current.get(), layout, k - 1)
+                                                          : d->download(current.get(), layout, k - 1);
         if (!frame)
             return {};
         result.push_back(std::move(frame));

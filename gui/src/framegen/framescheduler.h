@@ -22,6 +22,12 @@ public:
     ~FrameScheduler() override;
 
     void setRate(int fps, FrameGenerationMethod method = FrameGenerationMethod::Motion);
+#ifndef __APPLE__
+    // Before the first rate: the engine then shares the decoder's and renderer's device.
+    void useDevice(pl_vulkan vk) { engine.useDevice(vk); }
+#endif
+    // Whether Vulkan-decoded frames can come in as they are, without a copy to system memory.
+    bool keepsFramesOnGpu() const;
     void retainComparisonSource(bool enabled) { compare = enabled; }
     static const AVFrame *comparisonSource(const AVFrame *image);
     quint64 generatedFrames() const { return generated_frames; }

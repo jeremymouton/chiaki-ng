@@ -172,6 +172,7 @@ public:
     void setRtxVideoQuality(int quality);
     QJsonObject frameGenerationState() const;
     bool generatingFrames() const { return generation_rate.loadAcquire() > 0; }
+    bool generatingFramesOnGpu() const { return generating_on_gpu.loadAcquire() != 0; }
     void setFrameGenerationTarget(int fps);
     void setFrameGenerationMethod(int value);
     VideoPreset videoPreset() const;
@@ -383,6 +384,7 @@ private:
     QMetaObject::Connection refresh_connection;
     void refreshFrameGeneration();
     QAtomicInteger<int> generation_rate = 0;
+    QAtomicInteger<int> generating_on_gpu = 0;
 
 #ifdef CHIAKI_HAVE_TV_MENU
     TvMenu *tv_menu = nullptr;

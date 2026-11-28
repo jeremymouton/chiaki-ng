@@ -84,6 +84,15 @@ void FrameScheduler::setRate(int value, FrameGenerationMethod newMethod)
         warmUp();
 }
 
+bool FrameScheduler::keepsFramesOnGpu() const
+{
+#ifdef __APPLE__
+    return false;
+#else
+    return engine.keepsFramesOnGpu(method);
+#endif
+}
+
 qint64 FrameScheduler::presentationDelayUs() const
 {
 #ifdef CHIAKI_RIFE

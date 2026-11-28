@@ -467,8 +467,11 @@ bool QmlBackend::prepareFrameForPresentation(ChiakiFfmpegFrame &frame, bool use_
         return frame_has_planes(frame.frame);
 
     bool direct_render = !disable_zero_copy && frame_can_use_direct_render(frame.frame, use_opengl_renderer);
-    // Frame generation reads decoded pictures from system memory.
-    if (window && window->generatingFrames())
+    // Frame generation reads decoded pictures from system memory unless its engine shares the decoder's
+    // device. A stream above 30 fps also needs them there: spotting a 30 fps game's repeated frames reads pixels.
+    if (window && window->generatingFrames()
+        && !(window->generatingFramesOnGpu() && frame.frame->format == AV_PIX_FMT_VULKAN
+             && session_info.video_profile.max_fps <= 30))
         direct_render = false;
     if (direct_render)
         return frame_has_planes(frame.frame);
