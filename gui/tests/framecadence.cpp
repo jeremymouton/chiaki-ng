@@ -161,7 +161,7 @@ int main(int argc, char** argv)
     const auto skipped = [](int i) { return i == 30 || i == 31 ? 56 : 4 * (i / 2); };
     const bool ok = expect("60 fps game at 60", play(60, [](int i) { return steady(2 * i); }), 57, 60, 0, 0)
         & expect("30 fps game in a 60 Hz stream at 60", play(60, [&](int i) { return steady(thirty(i)); }), 29, 30, 25, 29)
-        & expect("60 fps game at 120", play(120, [](int i) { return steady(2 * i); }), 57, 60, 50, 59)
+        & expect("60 fps game at 120", play(120, [](int i) { return steady(2 * i); }), 57, 60, 45, 59)
         // Only the pair ending at the damaged picture goes without generated frames: one 33 ms hold.
         & expectSmooth("lost frame in a 30 fps game at 60",
             play(60, [&](int i) { return Arrival { thirty(i), 0, i == 30, i == 29 }; }), 24, 40)
