@@ -24,8 +24,9 @@ int luma(const AVFrame* f, int x, int y)
 
 bool repeatsFrame(const AVFrame* previous, const AVFrame* current)
 {
-    if (!previous || !current || previous->hw_frames_ctx || previous->format != current->format || previous->width != current->width
-        || previous->height != current->height || previous->width < columns || previous->height < rows)
+    if (!previous || !current || previous->hw_frames_ctx || previous->format != current->format
+        || previous->width != current->width || previous->height != current->height || previous->width < columns
+        || previous->height < rows)
         return false;
     int changed = 0;
     for (int j = 0; j < rows; ++j) {

@@ -801,7 +801,7 @@ struct VulkanFrames::Impl {
         pl_unmap_avframe(gpu, &mapped);
     }
 
-    bool copyPlanes(const AVFrame* f, const Layout& layout, int which)
+    bool copyPlanes(int which, const AVFrame* f, const Layout& layout)
     {
         pl_frame mapped {};
         if (!onThisDevice(f) || !map(f, mapped))
@@ -822,13 +822,8 @@ struct VulkanFrames::Impl {
 
     bool upload(int which, const AVFrame* f, const Layout& layout)
     {
-        if (f->format == AV_PIX_FMT_VULKAN) {
-            if (!copyPlanes(f, layout, which))
-                return false;
-        } else if (!uploadPlanes(which, f, layout)) {
-            return false;
-        }
-        return buildPyramid(which, layout);
+        const bool ok = f->format == AV_PIX_FMT_VULKAN ? copyPlanes(which, f, layout) : uploadPlanes(which, f, layout);
+        return ok && buildPyramid(which, layout);
     }
 
     bool uploadPlanes(int which, const AVFrame* f, const Layout& layout)
@@ -1098,10 +1093,8 @@ std::vector<VideoFrameRef> VulkanFrames::interpolate(const VideoFrameRef& previo
         || !validFrameGenerationMethod(int(method)) || !d->prepare() || !describe(d->gpu, current.get(), layout))
         return {};
     if (d->lastCurrent.lock() == previous) {
-        for (int i = 0; i < 3; ++i)
-            std::swap(d->source[0][i], d->source[1][i]);
-        for (int n = 0; n < levels - 1; ++n)
-            std::swap(d->pyramid[0][n], d->pyramid[1][n]);
+        std::swap(d->source[0], d->source[1]);
+        std::swap(d->pyramid[0], d->pyramid[1]);
     } else if (!d->upload(0, previous.get(), layout)) {
         return {};
     }
@@ -1112,6 +1105,7 @@ std::vector<VideoFrameRef> VulkanFrames::interpolate(const VideoFrameRef& previo
 
     const int width = current->width, height = current->height;
     const float lsize[2] = { float(width), float(height) };
+    const bool onGpu = current->format == AV_PIX_FMT_VULKAN;
     pl_buf_params bufferParams {};
     bufferParams.size = 4 * sizeof(float);
     bufferParams.storable = true;
@@ -1147,7 +1141,7 @@ std::vector<VideoFrameRef> VulkanFrames::interpolate(const VideoFrameRef& previo
         const float phase = float(k) / multiplier;
         for (int i = 0; i < layout.count; ++i) {
             const auto& p = layout.planes[i];
-            if (!d->texture(d->output[k - 1][i], p.width, p.height, p.format, false, current->format != AV_PIX_FMT_VULKAN))
+            if (!d->texture(d->output[k - 1][i], p.width, p.height, p.format, false, !onGpu))
                 return {};
             const auto vars = std::vector<pl_shader_var> { variable(pl_var_float("phaseT"), &phase),
                                                            variable(pl_var_float("quantum"), &layout.quantum),
@@ -1187,8 +1181,7 @@ std::vector<VideoFrameRef> VulkanFrames::interpolate(const VideoFrameRef& previo
             result.push_back(2 * k < multiplier ? previous : current);
             continue;
         }
-        auto frame = current->format == AV_PIX_FMT_VULKAN ? d->gpuFrame(current.get(), layout, k - 1)
-                                                          : d->download(current.get(), layout, k - 1);
+        auto frame = onGpu ? d->gpuFrame(current.get(), layout, k - 1) : d->download(current.get(), layout, k - 1);
         if (!frame)
             return {};
         result.push_back(std::move(frame));

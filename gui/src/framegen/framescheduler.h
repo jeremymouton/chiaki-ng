@@ -23,7 +23,7 @@ public:
 
     void setRate(int fps, FrameGenerationMethod method = FrameGenerationMethod::Motion);
 #ifndef __APPLE__
-    // Before the first rate: the engine then shares the decoder's and renderer's device.
+    // Call before the first setRate(); the engine then shares the decoder's and renderer's device.
     void useDevice(pl_vulkan vk) { engine.useDevice(vk); }
 #endif
     // Whether Vulkan-decoded frames can come in as they are, without a copy to system memory.
