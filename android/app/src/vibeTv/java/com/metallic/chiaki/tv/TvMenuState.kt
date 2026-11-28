@@ -46,7 +46,7 @@ fun settingValues(preferences: Preferences): JSONObject
 	val values = JSONObject()
 		.put("swapCrossMoon", preferences.swapCrossMoon)
 		.put("rumbleEnabled", preferences.rumbleEnabled)
-		.put("motionEnabled", preferences.motionEnabled)
+		.put("motionEnabled", preferences.motionSource != Preferences.MotionSource.OFF)
 		.put("fsrSharpening", preferences.fsrSharpening)
 		.put("fsrSharpness", preferences.fsrSharpness)
 		.put("logVerbose", preferences.logVerbose)
@@ -71,7 +71,9 @@ fun writeSetting(preferences: Preferences, key: String, value: Any?)
 	{
 		key == "swapCrossMoon" -> preferences.swapCrossMoon = value as? Boolean ?: return
 		key == "rumbleEnabled" -> preferences.rumbleEnabled = value as? Boolean ?: return
-		key == "motionEnabled" -> preferences.motionEnabled = value as? Boolean ?: return
+		// The menu shows one toggle; AUTO picks the controller's own sensors, which a TV has.
+		key == "motionEnabled" -> preferences.motionSource =
+			if(value as? Boolean ?: return) Preferences.MotionSource.AUTO else Preferences.MotionSource.OFF
 		key == "fsrSharpening" -> preferences.fsrSharpening = value as? Boolean ?: return
 		key == "fsrSharpness" -> preferences.fsrSharpness = (value as? Number ?: return).toInt()
 		key == "logVerbose" -> preferences.logVerbose = value as? Boolean ?: return
