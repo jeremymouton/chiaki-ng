@@ -8175,11 +8175,12 @@ void QmlMainWindow::render()
     pl_frame enhanced_frame{};
     if (hint_frame && renderRtxVideo(hint_frame, target_frame, frame_mix.signatures[current_frame_index],
             bypass_frame_queue ? std::numeric_limits<uint64_t>::max() : frame_mix_resets, enhanced_frame)) {
-        // VSR already enlarged and sharpened the picture, so it is drawn 1:1 without mixing or shaders.
+        // VSR already enlarged the picture, so it is drawn 1:1 and only the fine detail pass still applies.
         struct pl_render_params enhanced_params = params;
         enhanced_params.frame_mixer = nullptr;
-        enhanced_params.hooks = nullptr;
-        enhanced_params.num_hooks = 0;
+        const bool detailed = num_hooks && active_hooks[num_hooks - 1] == detail_hook;
+        enhanced_params.hooks = detailed ? &active_hooks[num_hooks - 1] : nullptr;
+        enhanced_params.num_hooks = detailed;
         enhanced = pl_render_image(placebo_renderer, &enhanced_frame, &target_frame, &enhanced_params);
     }
 #endif
