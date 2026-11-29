@@ -11,6 +11,8 @@
 typedef struct AMediaCodec AMediaCodec;
 typedef struct ANativeWindow ANativeWindow;
 
+#define ANDROID_CHIAKI_VIDEO_DECODER_PENDING_MAX 64
+
 typedef struct android_chiaki_video_decoder_t
 {
 	ChiakiLog *log;
@@ -25,6 +27,10 @@ typedef struct android_chiaki_video_decoder_t
 	ChiakiCodec target_codec;
 	bool parameter_sets_sent;
 	bool decoding; // set by the output thread at the first decoded frame
+	int64_t queued_us[ANDROID_CHIAKI_VIDEO_DECODER_PENDING_MAX]; // when each input was queued, by timestamp
+	int64_t delay_sum_us;
+	int64_t delay_max_us;
+	uint32_t delay_frames;
 } AndroidChiakiVideoDecoder;
 
 ChiakiErrorCode android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *decoder, ChiakiLog *log, int32_t target_width, int32_t target_height, ChiakiCodec codec);

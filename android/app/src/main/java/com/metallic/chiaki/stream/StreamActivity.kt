@@ -76,6 +76,15 @@ class StreamActivity : AppCompatActivity()
 		binding = ActivityStreamBinding.inflate(layoutInflater)
 		setContentView(binding.root)
 
+		// Stick and trigger events wait for the next display refresh (15 ms on average on the
+		// Chromecast) unless the focused view asks for them unbuffered.
+		if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+		{
+			binding.surfaceView.isFocusable = true
+			binding.surfaceView.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_JOYSTICK)
+			binding.surfaceView.requestFocus()
+		}
+
 		WindowCompat.setDecorFitsSystemWindows(window, false)
 		insetsController = WindowCompat.getInsetsController(window, window.decorView)
 		insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE

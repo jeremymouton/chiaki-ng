@@ -9,14 +9,23 @@
 #include <android/native_window_jni.h>
 
 #include <string.h>
+#include <time.h>
 
 #define INPUT_BUFFER_TIMEOUT_MS 10
+#define DELAY_LOG_FRAMES 1800
 // The Xiaomi TV box's decoder takes its input slots for about 300 ms while it allocates its
 // output buffers. Frames dropped then leave every later frame without its reference, so until
 // the first frame is decoded, wait for a slot instead.
 #define STARTUP_INPUT_BUFFER_TIMEOUT_MS 1000
 
 static void *android_chiaki_video_decoder_output_thread_func(void *user);
+
+static int64_t now_us(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec * 1000000LL + ts.tv_nsec / 1000;
+}
 
 ChiakiErrorCode android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *decoder, ChiakiLog *log, int32_t target_width, int32_t target_height, ChiakiCodec codec)
 {
@@ -27,6 +36,9 @@ ChiakiErrorCode android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *dec
 	decoder->target_height = target_height;
 	decoder->target_codec = codec;
 	decoder->shutdown_output = false;
+	decoder->delay_sum_us = 0;
+	decoder->delay_max_us = 0;
+	decoder->delay_frames = 0;
 	return chiaki_mutex_init(&decoder->codec_mutex, false);
 }
 
@@ -107,6 +119,8 @@ void android_chiaki_video_decoder_set_surface(AndroidChiakiVideoDecoder *decoder
 	AMediaFormat_setString(format, AMEDIAFORMAT_KEY_MIME, mime);
 	AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_WIDTH, decoder->target_width);
 	AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_HEIGHT, decoder->target_height);
+	// AMEDIAFORMAT_KEY_LOW_LATENCY, declared from API 30; older systems ignore the key.
+	AMediaFormat_setInt32(format, "low-latency", 1);
 
 	media_status_t r = AMediaCodec_configure(decoder->codec, format, decoder->window, NULL, 0);
 	if(r != AMEDIA_OK)
@@ -233,6 +247,7 @@ bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
 			codec_sample_size = codec_buf_size;
 		}
 		memcpy(codec_buf, buf, codec_sample_size);
+		__atomic_store_n(&decoder->queued_us[decoder->timestamp_cur % ANDROID_CHIAKI_VIDEO_DECODER_PENDING_MAX], now_us(), __ATOMIC_RELEASE);
 		media_status_t r = AMediaCodec_queueInputBuffer(decoder->codec, (size_t)codec_buf_index, 0, codec_sample_size, decoder->timestamp_cur++, 0); // timestamp just raised by 1 for maximum realtime
 		if(r != AMEDIA_OK)
 		{
@@ -248,6 +263,21 @@ beach:
 	return r;
 }
 
+static void note_decode_delay(AndroidChiakiVideoDecoder *decoder, int64_t timestamp)
+{
+	int64_t delay = now_us() - __atomic_load_n(&decoder->queued_us[timestamp % ANDROID_CHIAKI_VIDEO_DECODER_PENDING_MAX], __ATOMIC_ACQUIRE);
+	decoder->delay_sum_us += delay;
+	if(delay > decoder->delay_max_us)
+		decoder->delay_max_us = delay;
+	if(++decoder->delay_frames < DELAY_LOG_FRAMES)
+		return;
+	CHIAKI_LOGI(decoder->log, "Video decode delay: %.1f ms average, %.1f ms longest over %u frames",
+		decoder->delay_sum_us / 1000.0 / decoder->delay_frames, decoder->delay_max_us / 1000.0, decoder->delay_frames);
+	decoder->delay_sum_us = 0;
+	decoder->delay_max_us = 0;
+	decoder->delay_frames = 0;
+}
+
 static void *android_chiaki_video_decoder_output_thread_func(void *user)
 {
 	AndroidChiakiVideoDecoder *decoder = user;
@@ -258,6 +288,8 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user)
 		ssize_t status = AMediaCodec_dequeueOutputBuffer(decoder->codec, &info, -1);
 		if(status >= 0)
 		{
+			if(info.size != 0)
+				note_decode_delay(decoder, info.presentationTimeUs);
 			AMediaCodec_releaseOutputBuffer(decoder->codec, (size_t)status, info.size != 0);
 			__atomic_store_n(&decoder->decoding, true, __ATOMIC_RELEASE);
 			if(info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM)
