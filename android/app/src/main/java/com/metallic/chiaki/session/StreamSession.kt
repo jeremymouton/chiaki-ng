@@ -206,6 +206,11 @@ class StreamSession(
 			textureView.setSurfaceTexture(surfaceTexture)
 	}
 
+	fun gotoBed()
+	{
+		session?.gotoBed()
+	}
+
 	fun setLoginPin(pin: String)
 	{
 		session?.setLoginPin(pin)

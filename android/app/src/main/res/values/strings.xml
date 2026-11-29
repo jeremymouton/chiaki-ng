@@ -7,6 +7,10 @@
     <string name="alert_message_session_create_error">Failed to create Session: %s</string>
     <string name="alert_message_login_pin_request">Login PIN:</string>
     <string name="alert_message_login_pin_request_incorrect">Entered PIN was incorrect!\nLogin PIN:</string>
+    <string name="alert_title_leave_stream">Disconnect from your console?</string>
+    <string name="action_resume_playing">Resume playing</string>
+    <string name="action_disconnect">Disconnect</string>
+    <string name="action_rest_mode">Put console in rest mode</string>
     <string name="action_reconnect">Reconnect</string>
     <string name="action_wakeup">Wakeup</string>
     <string name="action_connect_immediately">Connect</string>

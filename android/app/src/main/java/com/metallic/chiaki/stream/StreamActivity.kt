@@ -9,6 +9,7 @@ import android.graphics.Matrix
 import android.os.*
 import android.view.*
 import android.widget.EditText
+import androidx.activity.addCallback
 import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.IntentCompat
@@ -41,6 +42,7 @@ private sealed class DialogContents
 private object StreamQuitDialog: DialogContents()
 private object CreateErrorDialog: DialogContents()
 private object PinRequestDialog: DialogContents()
+private object LeaveDialog: DialogContents()
 
 class StreamActivity : AppCompatActivity()
 {
@@ -136,6 +138,41 @@ class StreamActivity : AppCompatActivity()
 		viewModel.session.attachToSurfaceView(binding.surfaceView, fsrSharpness)
 		viewModel.session.state.observe(this, Observer { this.stateChanged(it) })
 		adjustStreamViewAspect()
+
+		onBackPressedDispatcher.addCallback(this) {
+			if(viewModel.session.state.value == StreamStateConnected)
+				showLeaveDialog()
+			else
+				finish()
+		}
+	}
+
+	private fun showLeaveDialog()
+	{
+		if(dialogContents != null)
+			return
+		val actions = arrayOf(
+			getString(R.string.action_resume_playing),
+			getString(R.string.action_disconnect),
+			getString(R.string.action_rest_mode))
+		val dialog = MaterialAlertDialogBuilder(this)
+			.setTitle(R.string.alert_title_leave_stream)
+			.setItems(actions) { _, which ->
+				dialog = null
+				when(which)
+				{
+					1 -> finish()
+					2 ->
+					{
+						viewModel.session.gotoBed()
+						finish()
+					}
+				}
+			}
+			.setOnCancelListener { dialog = null }
+			.create()
+		dialogContents = LeaveDialog
+		dialog.show()
 	}
 
 	private var controlsJob: Job? = null
