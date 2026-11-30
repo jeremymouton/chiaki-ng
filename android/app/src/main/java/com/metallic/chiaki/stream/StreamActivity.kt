@@ -129,11 +129,8 @@ class StreamActivity : AppCompatActivity()
 
 		//viewModel.session.attachToTextureView(textureView)
 		val preferences = Preferences(this)
-		// At 60 fps the Chromecast's GPU can't fit sharpening and SurfaceFlinger's composition
-		// together: 50 frames drawn per second, 27 shown.
-		val videoProfile = viewModel.session.connectInfo.videoProfile
 		val fsrSharpness = preferences.fsrSharpness.takeIf {
-			preferences.fsrSharpening && videoProfile.maxFPS <= 30 && videoProfile.codec != Codec.CODEC_H265_HDR
+			preferences.fsrSharpening && viewModel.session.connectInfo.videoProfile.codec != Codec.CODEC_H265_HDR
 		}
 		viewModel.session.attachToSurfaceView(binding.surfaceView, fsrSharpness)
 		viewModel.session.state.observe(this, Observer { this.stateChanged(it) })
