@@ -158,7 +158,11 @@ CHIAKI_EXPORT bool chiaki_ffmpeg_decoder_video_sample_cb(uint8_t *buf, size_t bu
 		double current_diff = decoder->synthetic_frame_duration_us > 0.0
 			? fabs(observed_duration_us - decoder->synthetic_frame_duration_us) / decoder->synthetic_frame_duration_us
 			: 1.0;
-		if(current_diff >= 0.20)
+		// The stream's own rate is learned back even from a duration within 20 % of it, or a
+		// stretch of slow frames could leave the timestamps running ahead for the rest of the stream.
+		bool back_to_default = decoder->synthetic_frame_duration_us != default_duration_us
+			&& fabs(observed_duration_us - default_duration_us) <= 0.10 * default_duration_us;
+		if(current_diff >= 0.20 || back_to_default)
 		{
 			if(candidate_diff <= 0.10)
 				decoder->synthetic_candidate_count++;
@@ -169,7 +173,7 @@ CHIAKI_EXPORT bool chiaki_ffmpeg_decoder_video_sample_cb(uint8_t *buf, size_t bu
 			}
 			if(decoder->synthetic_candidate_count >= 3)
 			{
-				decoder->synthetic_frame_duration_us = decoder->synthetic_candidate_duration_us;
+				decoder->synthetic_frame_duration_us = back_to_default ? default_duration_us : decoder->synthetic_candidate_duration_us;
 				decoder->synthetic_candidate_count = 0;
 			}
 		}

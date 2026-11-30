@@ -258,6 +258,9 @@ void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
         originUs += std::min({ arrivalError / 4, qint64(2000), sinceArrivalUs / 8 });
     else
         originUs += std::max(arrivalError / 16, qint64(-500));
+    // No frame waits longer than the longest look-ahead: timestamps that run ahead of the arrivals
+    // would otherwise add their difference to every frame, a little more each time.
+    originUs = std::min(originUs, now - offset + longestLookaheadUs() - lookaheadUs);
 
     // Only the second copy of a 30 fps game's frame is dropped: slow real motion can pass for a repeat,
     // and dropping longer runs would show it at a fraction of the game's rate.

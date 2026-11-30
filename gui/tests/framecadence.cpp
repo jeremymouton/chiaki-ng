@@ -194,6 +194,10 @@ int main(int argc, char** argv)
         // must be shown on their normal schedule again, not 333 ms behind.
         & expectCaughtUp("333 ms stall at 90",
             play(90, [&](int i) { return Arrival { thirty(i), i >= 20 && i < 40 ? (40 - i) * 50 / 3 : 0 }; }, 90), 10)
+        // Timestamps running 11 % ahead of the arrivals, as when the decoder misjudges the frame rate,
+        // must not hold each picture longer than the last: at most the longest look-ahead after it arrives.
+        & expectCaughtUp("timestamps 11 % fast at 90",
+            play(90, [&](int i) { return Arrival { thirty(i), -i * 5 / 3 }; }, 300), -299 * 5 / 3 + 50)
         // A midpoint needs half a source interval plus the time to make it, not the full 39.5 ms.
         & expectShortLookahead("30 fps game at 60 for 5 s", [&] { return play(60, [&](int i) { return steady(thirty(i)); }, 300); }, 135, 30, 30)
         // With nothing to generate there is nothing to wait for.
