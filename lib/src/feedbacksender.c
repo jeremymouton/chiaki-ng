@@ -8,6 +8,10 @@
 #define FEEDBACK_STATE_TIMEOUT_MIN_MS 8 // minimum time to wait between sending 2 packets
 #define FEEDBACK_STATE_TIMEOUT_MAX_MS 200 // maximum time to wait between sending 2 packets
 
+// One log line per this long with how many packets went out, to see what a controller and its
+// polling rate put on the network.
+#define FEEDBACK_COUNT_LOG_MS 60000
+
 #define FEEDBACK_HISTORY_BUFFER_SIZE 0x10
 // Number of most recent events repeated in every history packet.
 // Analog L2/R2 produce one event per value change, so with only 4 a button release
@@ -251,6 +255,12 @@ static void *feedback_sender_thread_func(void *user)
 		return NULL;
 
 	uint64_t last_feedback_state_ms = chiaki_time_now_monotonic_ms();
+	uint64_t count_start_ms = last_feedback_state_ms;
+	uint64_t count_second = 0;
+	unsigned int state_count = 0;
+	unsigned int state_count_second = 0;
+	unsigned int state_count_second_max = 0;
+	unsigned int history_count = 0;
 	while(true)
 	{
 		if(feedback_sender->history_packet_len == 0)
@@ -338,6 +348,29 @@ static void *feedback_sender_thread_func(void *user)
 
 		if(send_feedback_history)
 			feedback_sender_send_history_packet(feedback_sender, history_packet_seq_num, history_event_count, history_buf, history_buf_size);
+
+		if(now_ms / 1000 != count_second)
+		{
+			count_second = now_ms / 1000;
+			state_count_second = 0;
+		}
+		if(send_feedback_state)
+		{
+			state_count++;
+			if(++state_count_second > state_count_second_max)
+				state_count_second_max = state_count_second;
+		}
+		if(send_feedback_history)
+			history_count++;
+		if(now_ms - count_start_ms >= FEEDBACK_COUNT_LOG_MS)
+		{
+			CHIAKI_LOGI(feedback_sender->log, "Controller input sent: %.0f stick and motion packets a second on average, %u at most; %u button packets in %.0f s",
+				state_count * 1000.0 / (now_ms - count_start_ms), state_count_second_max, history_count, (now_ms - count_start_ms) / 1000.0);
+			count_start_ms = now_ms;
+			state_count = 0;
+			state_count_second_max = 0;
+			history_count = 0;
+		}
 
 		err = chiaki_mutex_lock(&feedback_sender->state_mutex);
 		if(err != CHIAKI_ERR_SUCCESS)
