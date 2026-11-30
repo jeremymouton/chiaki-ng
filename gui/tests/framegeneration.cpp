@@ -8,6 +8,7 @@ using Engine = MetalFrames;
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 namespace {
 constexpr int width = 319, height = 179;
@@ -176,19 +177,24 @@ bool checkWholeFrameMethods(Engine &engine)
             return false;
     }
 
-    const auto dark = picture(0, 400), light = picture(0, 480), cut = picture(0, 900);
+    // A step under 9 of 255 levels is a fade, not a new shot.
+    const auto dark = picture(0, 400), light = picture(0, 432), cut = picture(0, 900);
     const auto blend = engine.interpolate(dark, light, 4, FrameGenerationMethod::Blend);
     if (blend.size() != 3) return false;
     for (int k = 1; k <= 3; ++k) {
         const auto *pixel = reinterpret_cast<const uint16_t *>(blend[k-1]->data[0]);
-        if (std::abs(int(pixel[0]) - ((400 + 20*k) << 6)) > 64 || (pixel[0] & 63))
+        if (std::abs(int(pixel[0]) - ((400 + 8*k) << 6)) > 64 || (pixel[0] & 63))
             return false;
     }
+    // A textured shot cutting to a plain one of the same average brightness is a cut too.
+    const auto textured = picture(0), plain = picture(0, 450);
     for (auto method : {FrameGenerationMethod::CameraPan, FrameGenerationMethod::Blend}) {
-        const auto frames = engine.interpolate(dark, cut, 4, method);
-        if (frames.size() != 3 || lumaError(frames[0], dark) != 0 || lumaError(frames[1], cut) != 0
-            || lumaError(frames[2], cut) != 0)
-            return false;
+        for (const auto& [before, after] : {std::pair { dark, cut }, std::pair { textured, plain }}) {
+            const auto frames = engine.interpolate(before, after, 4, method);
+            if (frames.size() != 3 || lumaError(frames[0], before) != 0 || lumaError(frames[1], after) != 0
+                || lumaError(frames[2], after) != 0)
+                return false;
+        }
     }
     return true;
 }

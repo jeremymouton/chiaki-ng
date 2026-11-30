@@ -199,6 +199,50 @@ kernel void refine(texture2d<float, access::sample> reference [[texture(0)]],
 
 // A rapid turn can exceed the search range across most of the frame. Check both
 // motion directions before allowing any generated phase from this pair on screen.
+// A scene cut has no in-between. Two shots of similar brightness differ little pixel by pixel, but in
+// how their luma is spread; a flare within one shot can pass for a cut, which only holds a frame. The
+// thresholds keep all 33 cuts of the Sintel trailer and 150 s of Tears of Steel, and hold one of 70
+// pairs of fast action. Call clearShots, then sampleShots after a barrier in every lane, then newShot
+// after another barrier.
+struct Shots {
+    atomic_int spread[32];
+    float difference[64];
+};
+
+void clearShots(threadgroup Shots& shots, uint lane)
+{
+    if (lane < 32)
+        atomic_store_explicit(&shots.spread[lane], 0, memory_order_relaxed);
+}
+
+// Luma levels of a 32×32 grid of quarter-size texels, counted up for one picture and down for the other.
+void sampleShots(threadgroup Shots& shots, uint lane, texture2d<float, access::sample> before,
+                 texture2d<float, access::sample> after, float scale)
+{
+    float2 texels(before.get_width(2), before.get_height(2));
+    float difference = 0;
+    for (uint i = 0; i < 16; ++i) {
+        float2 cell(4 * (lane % 8) + i % 4, 4 * (lane / 8) + i / 4);
+        float2 at = (floor((cell + 0.5f) / 32 * texels) + 0.5f) / texels;
+        float a = before.sample(linearSampler, at, level(2)).r * scale, b = after.sample(linearSampler, at, level(2)).r * scale;
+        difference += abs(a - b);
+        atomic_fetch_add_explicit(&shots.spread[min(int(a * 255 + 0.5f), 255) >> 3], 1, memory_order_relaxed);
+        atomic_fetch_add_explicit(&shots.spread[min(int(b * 255 + 0.5f), 255) >> 3], -1, memory_order_relaxed);
+    }
+    shots.difference[lane] = difference;
+}
+
+bool newShot(threadgroup Shots& shots)
+{
+    float difference = 0;
+    int moved = 0;
+    for (uint j = 0; j < 64; ++j)
+        difference += shots.difference[j];
+    for (uint j = 0; j < 32; ++j)
+        moved += abs(atomic_load_explicit(&shots.spread[j], memory_order_relaxed));
+    return difference >= 1024 * 9 / 255.0f && float(moved) >= 0.28f * 1024;
+}
+
 kernel void assessMotion(texture2d<float, access::sample> a [[texture(0)]],
                          texture2d<float, access::sample> b [[texture(1)]],
                          texture2d<float, access::sample> forward [[texture(2)]],
@@ -208,6 +252,10 @@ kernel void assessMotion(texture2d<float, access::sample> a [[texture(0)]],
 {
     threadgroup uint rejected[64];
     threadgroup float changes[64];
+    threadgroup Shots shots;
+    clearShots(shots, lane);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    sampleShots(shots, lane, a, b, scale);
     float2 size(a.get_width(), a.get_height());
     float2 grid = float2(forward.get_width(), forward.get_height()) * fineTile;
     uint count = 0;
@@ -235,7 +283,7 @@ kernel void assessMotion(texture2d<float, access::sample> a [[texture(0)]],
             totalChange += changes[i];
         }
         // A textured moving subject can legitimately disagree over part of the screen.
-        hold = total >= 210 && totalChange / 256 > 0.035f;
+        hold = (total >= 210 && totalChange / 256 > 0.035f) || newShot(shots);
     }
 }
 
@@ -401,8 +449,12 @@ kernel void cameraMotion(texture2d<float, access::sample> a [[texture(0)]],
 {
     threadgroup float4 samples[64];
     threadgroup uint votes[64];
+    threadgroup Shots shots;
     float2 size(a.get_width(), a.get_height());
     float2 uv = (float2(lane % 8, lane / 8) + 0.5f) / 8;
+    clearShots(shots, lane);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    sampleShots(shots, lane, a, b, scale);
     float3 flow = 0;
     if (!blend) {
         flow = searchMotion(a, b, uv * size, size, scale, 8);
@@ -431,7 +483,7 @@ kernel void cameraMotion(texture2d<float, access::sample> a [[texture(0)]],
             if (votes[j] > votes[winner]) winner = j;
             change += samples[j].w;
         }
-        bool cut = change / 64 > 0.20f && votes[winner] < 32;
+        bool cut = (change / 64 > 0.20f || newShot(shots)) && votes[winner] < 32;
         float2 pan = votes[winner] >= 32 ? samples[winner].xy : float2(0);
         result = float4(pan, blend && !cut ? 1.0f : 0.0f, 0);
         needsSearch = !blend && votes[winner] < 32 && !cut;

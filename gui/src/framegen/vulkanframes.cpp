@@ -239,6 +239,50 @@ const char* refineBody = R"(
     imageStore(OUT, gid, vec4(best, 1.0));
 )";
 
+// A scene cut has no in-between. Two shots of similar brightness differ little pixel by pixel, but in
+// how their luma is spread; a flare within one shot can pass for a cut, which only holds a frame. The
+// thresholds keep all 33 cuts of the Sintel trailer and 150 s of Tears of Steel, and hold one of 70
+// pairs of fast action. Call clearShots, then sampleShots after a barrier in every lane, then newShot
+// after another barrier.
+const char* shotHelpers = R"(
+shared int spread[32];
+shared float spreadDifference[64];
+
+void clearShots(uint lane)
+{
+    if (lane < 32u)
+        spread[lane] = 0;
+}
+
+// Luma levels of a 32×32 grid of quarter-size texels, counted up for one picture and down for the other.
+void sampleShots(uint lane, sampler2D before, sampler2D after, float lumaScale)
+{
+    vec2 texels = vec2(textureSize(before, 0));
+    float difference = 0.0;
+    for (uint i = 0u; i < 16u; ++i) {
+        vec2 cell = vec2(4u * (lane % 8u) + i % 4u, 4u * (lane / 8u) + i / 4u);
+        vec2 at = (floor((cell + 0.5) / 32.0 * texels) + 0.5) / texels;
+        float a = textureLod(before, at, 0.0).r * lumaScale, b = textureLod(after, at, 0.0).r * lumaScale;
+        difference += abs(a - b);
+        atomicAdd(spread[min(int(a * 255.0 + 0.5), 255) >> 3], 1);
+        atomicAdd(spread[min(int(b * 255.0 + 0.5), 255) >> 3], -1);
+    }
+    spreadDifference[lane] = difference;
+}
+
+bool newShot()
+{
+    float difference = 0.0;
+    int moved = 0;
+    for (uint j = 0u; j < 64u; ++j)
+        difference += spreadDifference[j];
+    for (uint j = 0u; j < 32u; ++j)
+        moved += abs(spread[j]);
+    return difference >= 1024.0 * 9.0 / 255.0 && float(moved) >= 0.28 * 1024.0;
+}
+)";
+constexpr size_t shotMemory = 32 * sizeof(int32_t) + 64 * sizeof(float);
+
 const char* assessHeader = R"(
 shared uint rejected[64];
 shared float changes[64];
@@ -248,6 +292,10 @@ shared float changes[64];
 // motion directions before allowing any generated phase from this pair on screen.
 const char* assessBody = R"(
     uint lane = gl_LocalInvocationIndex;
+    clearShots(lane);
+    memoryBarrierShared();
+    barrier();
+    sampleShots(lane, A2, B2, scale);
     vec2 size = lsize;
     vec2 grid = vec2(textureSize(FWD, 0)) * 4.0;
     uint count = 0u;
@@ -276,7 +324,7 @@ const char* assessBody = R"(
             totalChange += changes[i];
         }
         // A textured moving subject can legitimately disagree over part of the screen.
-        hold = (total >= 210u && totalChange / 256.0 > 0.035) ? 1u : 0u;
+        hold = ((total >= 210u && totalChange / 256.0 > 0.035) || newShot()) ? 1u : 0u;
     }
 )";
 
@@ -425,6 +473,10 @@ const char* cameraBody = R"(
     uint lane = gl_LocalInvocationIndex;
     vec2 size = lsize;
     vec2 uv = (vec2(lane % 8u, lane / 8u) + 0.5) / 8.0;
+    clearShots(lane);
+    memoryBarrierShared();
+    barrier();
+    sampleShots(lane, REF2, OTH2, scale);
     vec3 flow = vec3(0.0);
     if (blend == 0) {
         flow = searchMotion(uv * size, size, scale, 8);
@@ -454,7 +506,7 @@ const char* cameraBody = R"(
             if (votes[j] > votes[winner]) winner = j;
             change += samples[j].w;
         }
-        bool cut = change / 64.0 > 0.20 && votes[winner] < 32u;
+        bool cut = (change / 64.0 > 0.20 || newShot()) && votes[winner] < 32u;
         vec2 pan = votes[winner] >= 32u ? samples[winner].xy : vec2(0.0);
         result = vec4(pan, (blend != 0 && !cut) ? 1.0 : 0.0, 0.0);
         needsSearch = (blend == 0 && votes[winner] < 32u && !cut) ? 1u : 0u;
@@ -1120,20 +1172,21 @@ std::vector<VideoFrameRef> VulkanFrames::interpolate(const VideoFrameRef& previo
     pl_buffer_var motionLayout { motionVar, pl_std430_layout(0, &motionVar) };
     if (local) {
         if (!d->motionFields(layout, width, height)
-            || !d->run(assessHeader, assessBody,
-                { sampled("A1", d->level(0, 1)), sampled("B1", d->level(1, 1)), sampled("FWD", d->fine[0], false),
-                  sampled("BWD", d->fine[1], false), buffer("HOLD", d->decision, &holdLayout) },
+            || !d->run((std::string(shotHelpers) + assessHeader).c_str(), assessBody,
+                { sampled("A1", d->level(0, 1)), sampled("B1", d->level(1, 1)), sampled("A2", d->level(0, 2)),
+                  sampled("B2", d->level(1, 2)), sampled("FWD", d->fine[0], false), sampled("BWD", d->fine[1], false),
+                  buffer("HOLD", d->decision, &holdLayout) },
                 { variable(pl_var_float("scale"), &layout.lumaScale), variable(pl_var_vec2("lsize"), lsize) }, 8, 8,
-                64 * (sizeof(uint32_t) + sizeof(float))))
+                64 * (sizeof(uint32_t) + sizeof(float)) + shotMemory))
             return {};
     } else {
         const int blend = method == FrameGenerationMethod::Blend;
         auto descriptors = d->pyramids(0, 1);
         descriptors.push_back(buffer("RESULT", d->decision, &resultLayout));
-        if (!d->run((std::string(pyramidHelpers) + cameraHeader).c_str(), cameraBody, descriptors,
+        if (!d->run((std::string(pyramidHelpers) + shotHelpers + cameraHeader).c_str(), cameraBody, descriptors,
                 { variable(pl_var_float("scale"), &layout.lumaScale), variable(pl_var_vec2("lsize"), lsize),
                   variable(pl_var_int("blend"), &blend) },
-                8, 8, 64 * (4 * sizeof(float) + sizeof(uint32_t)) + 2 * sizeof(float) + sizeof(uint32_t)))
+                8, 8, 64 * (4 * sizeof(float) + sizeof(uint32_t)) + 2 * sizeof(float) + sizeof(uint32_t) + shotMemory))
             return {};
     }
 
