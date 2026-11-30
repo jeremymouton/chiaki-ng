@@ -6,6 +6,7 @@
 #include "psnaccountid.h"
 #include "psntoken.h"
 #include "systemdinhibit.h"
+#include "wifistreamingmode.h"
 #include "chiaki/remote/holepunch.h"
 #ifdef Q_OS_MACOS
 #include "macWakeSleep.h"
@@ -438,6 +439,7 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
     connect(sleep_inhibit, &SystemdInhibit::sleep, this, &QmlBackend::goToSleep);
     connect(sleep_inhibit, &SystemdInhibit::resume, this, &QmlBackend::resumeFromSleep);
     connect(ControllerManager::GetInstance(), &ControllerManager::ControllerMoved, sleep_inhibit, &SystemdInhibit::simulateUserActivity);
+    wifi_streaming_mode = new WifiStreamingMode(settings, this);
 #ifdef Q_OS_MACOS
     mac_wake_sleep = new MacWakeSleep(this);
     connect(mac_wake_sleep, &MacWakeSleep::wokeUp, this, &QmlBackend::resumeFromSleep);
@@ -745,6 +747,8 @@ void QmlBackend::profileChanged()
     connect(sleep_inhibit, &SystemdInhibit::sleep, this, &QmlBackend::goToSleep);
     connect(sleep_inhibit, &SystemdInhibit::resume, this, &QmlBackend::resumeFromSleep);
     connect(ControllerManager::GetInstance(), &ControllerManager::ControllerMoved, sleep_inhibit, &SystemdInhibit::simulateUserActivity);
+    wifi_streaming_mode->deleteLater();
+    wifi_streaming_mode = new WifiStreamingMode(settings, this);
 #ifdef Q_OS_MACOS
     mac_wake_sleep->deleteLater();
     mac_wake_sleep = new MacWakeSleep(this);
@@ -986,6 +990,7 @@ void QmlBackend::startSession(bool emit_session_changed)
         emit sessionChanged(session);
 
     sleep_inhibit->inhibit();
+    wifi_streaming_mode->streamStarted();
 }
 
 void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
@@ -1219,6 +1224,7 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
         emit sessionChanged(session);
 
         sleep_inhibit->release();
+        wifi_streaming_mode->streamEnded();
         setDiscoveryEnabled(true);
 #ifdef Q_OS_WINDOWS
         qCInfo(chiakiGui) << "Checking sleep state: ";

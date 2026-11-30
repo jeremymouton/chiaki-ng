@@ -470,6 +470,12 @@
     "group": "Stream",
     "toggle": true
   },
+  "wifiStreamingMode": {
+    "label": "Wi-Fi streaming mode",
+    "group": "Stream",
+    "toggle": true,
+    "help": "Stops Wi-Fi from searching for other networks while you play. A search can drop half the stream for several seconds."
+  },
   "iDROnFECFailureEnabled": {
     "label": "Request a new frame after packet loss",
     "group": "Stream",

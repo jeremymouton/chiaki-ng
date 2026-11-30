@@ -21,6 +21,7 @@
 #endif
 
 class SystemdInhibit;
+class WifiStreamingMode;
 #ifdef Q_OS_MACOS
     class MacWakeSleep;
 #elif defined(Q_OS_WINDOWS)
@@ -116,6 +117,7 @@ public:
 
     QmlMainWindow *qmlWindow() const;
     QmlSettings *qmlSettings() const;
+    WifiStreamingMode *wifiStreamingMode() const { return wifi_streaming_mode; }
     StreamSession *qmlSession() const;
     QString decoderDescription() const;
     QList<QmlController*> qmlControllers() const;
@@ -302,6 +304,7 @@ private:
     DisplayServer regist_dialog_server;
     StreamSessionConnectInfo session_info = {};
     SystemdInhibit *sleep_inhibit = {};
+    WifiStreamingMode *wifi_streaming_mode = {};
 #ifdef Q_OS_MACOS
     MacWakeSleep *mac_wake_sleep = {};
 #elif defined(Q_OS_WINDOWS)

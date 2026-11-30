@@ -200,9 +200,12 @@ void WifiStreamingMode::streamStarted()
     if (WlanEnumInterfaces(handle, nullptr, &list) != ERROR_SUCCESS)
         return;
     for (DWORD i = 0; i < list->dwNumberOfItems; i++) {
+        // Windows refuses both settings (ERROR_INVALID_STATE) on an adapter that is not connected.
+        if (list->InterfaceInfo[i].isState != wlan_interface_state_connected)
+            continue;
         const GUID id = list->InterfaceInfo[i].InterfaceGuid;
-        saved.append({ QUuid(id), queryFlag(handle, id, wlan_intf_opcode_background_scan_enabled),
-                       queryFlag(handle, id, wlan_intf_opcode_media_streaming_mode) });
+        saved.append(AdapterState { QUuid(id), queryFlag(handle, id, wlan_intf_opcode_background_scan_enabled),
+                                    queryFlag(handle, id, wlan_intf_opcode_media_streaming_mode) });
         const DWORD scan = setFlag(handle, id, wlan_intf_opcode_background_scan_enabled, false);
         const DWORD streaming = setFlag(handle, id, wlan_intf_opcode_media_streaming_mode, true);
         qCInfo(chiakiGui) << "Wi-Fi streaming mode on" << QString::fromWCharArray(list->InterfaceInfo[i].strInterfaceDescription)

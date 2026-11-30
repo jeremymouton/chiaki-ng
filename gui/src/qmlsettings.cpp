@@ -111,6 +111,19 @@ void QmlSettings::setShowStreamStats(bool enabled)
     emit showStreamStatsChanged();
 }
 
+bool QmlSettings::wifiStreamingMode() const
+{
+    return settings->GetWifiStreamingMode();
+}
+
+void QmlSettings::setWifiStreamingMode(bool enabled)
+{
+    if (enabled == settings->GetWifiStreamingMode())
+        return;
+    settings->SetWifiStreamingMode(enabled);
+    emit wifiStreamingModeChanged();
+}
+
 bool QmlSettings::streamerMode() const
 {
     return settings->GetStreamerMode();
@@ -1909,6 +1922,7 @@ void QmlSettings::refreshAllKeys()
     emit allowJoystickBackgroundEventsChanged();
     emit startMicUnmutedChanged();
     emit showStreamStatsChanged();
+    emit wifiStreamingModeChanged();
     emit streamerModeChanged();
 #ifdef CHIAKI_GUI_ENABLE_STEAMDECK_NATIVE
     emit verticalDeckChanged();

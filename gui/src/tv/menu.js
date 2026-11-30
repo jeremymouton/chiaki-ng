@@ -325,13 +325,15 @@ function stepRow(id) {
     const s = stepper(id);
     return linkRow("set-" + id, s.title, s.text, () => open({ kind: "step", id }));
 }
+// A host replaces a row's help through state.help where the setting works differently there.
 function settingRow(key) {
     const rule = catalog[key],
-        value = state.values[key];
-    if (rule.toggle) return switchRow("set-" + key, rule.label, value, () => setValue(key, !value), rule.help);
+        value = state.values[key],
+        help = state.help?.[key] || rule.help;
+    if (rule.toggle) return switchRow("set-" + key, rule.label, value, () => setValue(key, !value), help);
     if (!rule.step || key.startsWith("bitrate")) return choiceRow(key);
     return linkRow("set-" + key, rule.label, numericValue(key) + (key === "pictureDetail" ? "%" : ""),
-        () => open({ kind: "number", id: key }), rule.help);
+        () => open({ kind: "number", id: key }), help);
 }
 
 function shown(key, rule) {

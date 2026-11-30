@@ -286,6 +286,20 @@ class Settings : public QObject
 		bool GetShowStreamStats() const            { return settings.value("settings/show_stream_stats", false).toBool(); }
 		void SetShowStreamStats(bool enabled)      { settings.setValue("settings/show_stream_stats", enabled); }
 
+		bool GetWifiStreamingMode() const			{ return settings.value("settings/wifi_streaming_mode", false).toBool(); }
+		void SetWifiStreamingMode(bool enabled)	{ settings.setValue("settings/wifi_streaming_mode", enabled); }
+
+		// NetworkManager profiles (UUIDs) the app locked to an access point, so turning the mode off
+		// clears only those.
+		QStringList GetWifiLockedProfiles() const				{ return settings.value("settings/wifi_locked_profiles").toStringList(); }
+		void SetWifiLockedProfiles(const QStringList &uuids)
+		{
+			if (uuids.isEmpty())
+				settings.remove("settings/wifi_locked_profiles");
+			else
+				settings.setValue("settings/wifi_locked_profiles", uuids);
+		}
+
 		bool GetStreamerMode() const		{ return settings.value("settings/streamer_mode", false).toBool(); }
 		void SetStreamerMode(bool enabled)	{ settings.setValue("settings/streamer_mode", enabled); }
 

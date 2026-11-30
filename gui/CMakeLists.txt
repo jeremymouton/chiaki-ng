@@ -56,6 +56,8 @@ set(SOURCE_FILES
 	src/qmlsvgprovider.cpp
 	include/systemdinhibit.h
 	src/systemdinhibit.cpp
+	include/wifistreamingmode.h
+	src/wifistreamingmode.cpp
 	)
 set(RESOURCE_FILES "")
 
@@ -186,6 +188,9 @@ if(WIN32 AND CHIAKI_RTX_VIDEO_SDK)
 endif()
 
 target_link_libraries(chiaki chiaki-lib)
+if(WIN32)
+	target_link_libraries(chiaki wlanapi)
+endif()
 if(CHIAKI_ENABLE_CLI)
 	add_definitions(-DCHIAKI_ENABLE_CLI)
 	target_link_libraries(chiaki chiaki-cli-lib)

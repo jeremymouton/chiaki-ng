@@ -4,6 +4,7 @@
 #include "qmlmainwindow.h"
 #include "qmlsettings.h"
 #include "qmlcontroller.h"
+#include "wifistreamingmode.h"
 #include <QKeySequence>
 #include <QCryptographicHash>
 #include <QFile>
@@ -316,8 +317,11 @@ void TvMenu::sendState()
 {
     const auto backend = d->window->getBackend();
     auto prefs = backend->qmlSettings();
+    const auto wifi = backend->wifiStreamingMode();
     QJsonObject values;
     for (auto it = d->schema.begin(); it != d->schema.end(); ++it) {
+        if (it.key() == "wifiStreamingMode" && !wifi->supported())
+            continue;
         const auto value = prefs->property(it.key().toUtf8().constData());
         if (value.isValid())
             values.insert(it.key(), QJsonValue::fromVariant(value));
@@ -382,6 +386,8 @@ void TvMenu::sendState()
     if (session) state.insert("lag", session->GetInputLagMeter()->state());
     const auto rtx = d->window->rtxVideoState();
     if (!rtx.isEmpty()) state.insert("rtxVideo", rtx);
+    if (const auto help = wifi->help(); !help.isEmpty())
+        state.insert("help", QJsonObject { { "wifiStreamingMode", help } });
     d->view->evaluate(
         "window.tvUpdate(" + QString::fromUtf8(QJsonDocument(state).toJson(QJsonDocument::Compact)) + ")");
 }
@@ -421,6 +427,8 @@ bool TvMenu::writeSetting(const QString& key, const QJsonValue& value)
         d->window->setVideoPreset(static_cast<QmlMainWindow::VideoPreset>(value.toInt()));
     if (key.startsWith("resolution"))
         prefs->setProperty(("bitrate" + key.mid(10)).toUtf8().constData(), 0);
+    if (key == "wifiStreamingMode")
+        d->window->getBackend()->wifiStreamingMode()->setEnabled(value.toBool());
     return true;
 }
 
