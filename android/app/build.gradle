@@ -29,6 +29,9 @@ def syncTvMenuAssets = tasks.register("syncTvMenuAssets", Sync) {
     }
     into tvMenuAssets
 }
+// AGP takes the directory from srcDir below but not the task behind it, so a menu change alone
+// never re-ran the sync.
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn syncTvMenuAssets }
 
 android {
     namespace "com.metallic.chiaki"
