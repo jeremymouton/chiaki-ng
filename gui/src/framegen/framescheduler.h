@@ -91,6 +91,10 @@ private:
     qint64 loggedAtUs = 0;
     qint64 latestArrivalUs = 0;
     qint64 longestGeneratedUs = 0;
+    // Frames that came over 20 ms late, and the longest wait between the decoder handing a frame
+    // over and this thread taking it: a network stall shows in the first only, a busy thread in both.
+    int lateArrivals = 0;
+    qint64 longestHandoffUs = 0;
     FrameGenerationMethod method = FrameGenerationMethod::Motion;
     int fps = 0;
     quint64 generation = 0;
