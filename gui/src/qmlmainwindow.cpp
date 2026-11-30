@@ -3461,8 +3461,11 @@ void QmlMainWindow::presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, q
     if (session && frame.frame && !startup_warmup_frame_active) ++decoded_frame_count;
     if (frame_generator && frame_generator->rate() && session && !startup_warmup_frame_active) {
         frame_generator->submit(frame, frames_lost, decoder_delivery_us);
+        session->GetInputLagMeter()->frameDecoded(decoder_delivery_us, frame_generator->lastHoldUs());
         return;
     }
+    if (session && !startup_warmup_frame_active)
+        session->GetInputLagMeter()->frameDecoded(decoder_delivery_us, 0);
     presentOutputFrame(frame, frames_lost, decoder_delivery_us);
 }
 

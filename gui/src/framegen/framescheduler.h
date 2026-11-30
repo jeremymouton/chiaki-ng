@@ -34,6 +34,8 @@ public:
     quint64 generatedFrames() const { return generated_frames; }
     int rate() const { return fps; }
     int delayMs() const;
+    // How long the last submitted source frame waits before it is shown.
+    qint64 lastHoldUs() const { return holdUs; }
     void reset();
     void submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery);
     QString status() const { return message; }
@@ -78,6 +80,7 @@ private:
     qint64 jobUs = 0;
     qint64 originUs = 0;
     qint64 lastArrivalUs = 0;
+    qint64 holdUs = 0;
     qint64 retryAfterUs = 0;
     // How long a source frame waits before it is shown, so that the frames generated towards it are
     // ready for their earlier slots. It follows the longest wait any frame needed in the last half minute.

@@ -359,6 +359,7 @@ static void SessionSetsuCb(SetsuEvent *event, void *user);
 static void SessionSDeckCb(SDeckEvent *event, void *user);
 #endif
 static void FfmpegFrameCb(ChiakiFfmpegDecoder *decoder, void *user);
+static bool VideoSampleCb(uint8_t *buf, size_t buf_size, int32_t frames_lost, bool frame_recovered, void *user);
 
 StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObject *parent)
 	: QObject(parent),
@@ -524,6 +525,7 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	dpad_touch_timer = new QTimer(this);
 	connect(dpad_touch_timer, &QTimer::timeout, this, &StreamSession::DpadSendFeedbackState);
 	dpad_touch_timer->setInterval(DPAD_TOUCH_UPDATE_INTERVAL_MS);
+	connect(&lag_meter, &InputLagMeter::buttonsChanged, this, &StreamSession::SendFeedbackState);
 	dpad_touch_stop_timer = new QTimer(this);
 	dpad_touch_stop_timer->setSingleShot(true);
 	connect(dpad_touch_stop_timer, &QTimer::timeout, this, [this]{
@@ -583,7 +585,7 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	else
 	{
 #endif
-		chiaki_session_set_video_sample_cb(&session, chiaki_ffmpeg_decoder_video_sample_cb, ffmpeg_decoder);
+		chiaki_session_set_video_sample_cb(&session, VideoSampleCb, this);
 #if CHIAKI_LIB_ENABLE_PI_DECODER
 	}
 #endif
@@ -1280,6 +1282,7 @@ bool StreamSession::SendPictureMovement(const ChiakiControllerState &physical)
 	movement.l2_state = physical.l2_state;
 	movement.r2_state = physical.r2_state;
 	chiaki_controller_state_set_idle(&keyboard_state);
+	movement.buttons |= lag_meter.buttons();
 	chiaki_session_set_controller_state(&session, &movement);
 	return true;
 }
@@ -1339,6 +1342,7 @@ void StreamSession::DpadSendFeedbackState()
 			dpad_touch_stop_timer->start(NEW_DPAD_TOUCH_INTERVAL_MS);
 	}
 	chiaki_controller_state_or(&state, &state, &dpad_touch_state);
+	state.buttons |= lag_meter.buttons();
 	chiaki_session_set_controller_state(&session, &state);
 }
 
@@ -1397,6 +1401,7 @@ void StreamSession::SendFeedbackState()
 			dpad_touch_stop_timer->start(NEW_DPAD_TOUCH_INTERVAL_MS);
 	}
 	chiaki_controller_state_or(&state, &state, &dpad_touch_state);
+	state.buttons |= lag_meter.buttons();
 	chiaki_session_set_controller_state(&session, &state);
 }
 
@@ -2900,6 +2905,12 @@ bool StreamSession::RequestIDR()
 class StreamSessionPrivate
 {
 	public:
+		static bool VideoSample(StreamSession *session, uint8_t *buf, size_t buf_size, int32_t frames_lost, bool frame_recovered)
+		{
+			session->lag_meter.videoArrived(buf_size, frames_lost || frame_recovered);
+			return chiaki_ffmpeg_decoder_video_sample_cb(buf, buf_size, frames_lost, frame_recovered, session->ffmpeg_decoder);
+		}
+
 		static void InitAudio(StreamSession *session, uint32_t channels, uint32_t rate)
 		{
 			QMetaObject::invokeMethod(session, "InitAudio", Qt::ConnectionType::BlockingQueuedConnection, Q_ARG(unsigned int, channels), Q_ARG(unsigned int, rate));
@@ -2925,6 +2936,11 @@ class StreamSessionPrivate
 #endif
 		static void TriggerFfmpegFrameAvailable(StreamSession *session)							{ session->TriggerFfmpegFrameAvailable(); }
 };
+
+static bool VideoSampleCb(uint8_t *buf, size_t buf_size, int32_t frames_lost, bool frame_recovered, void *user)
+{
+	return StreamSessionPrivate::VideoSample(static_cast<StreamSession *>(user), buf, buf_size, frames_lost, frame_recovered);
+}
 
 static void AudioSettingsCb(uint32_t channels, uint32_t rate, void *user)
 {

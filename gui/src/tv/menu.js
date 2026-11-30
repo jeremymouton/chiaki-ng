@@ -472,6 +472,17 @@ function statsRow() {
     const on = state.values.showStreamStats;
     return switchRow("stats", "FPS and stream statistics", on, () => send("playSetting", { key: "showStreamStats", value: !on }));
 }
+// Presses Right and Left in a console menu and times the picture's answer.
+function lagRow() {
+    const lag = state.lag || {};
+    const value = lag.running ? `Measuring ${lag.done} / ${lag.presses}` : lag.ms ? `${lag.ms} ms` : undefined;
+    const help = lag.error ? lag.error
+        : lag.ms && !lag.running ? `Console and network ${lag.network} ms · decoding ${lag.decode} ms · frame generation ${lag.hold} ms · ${lag.low}–${lag.high} ms over ${lag.presses} presses`
+        : "Open a PS5 menu with a still background first. Presses Right and Left ten times.";
+    const measure = linkRow("lag", "Measure input lag", value, () => send("measureLag"), help);
+    measure.disabled = !state.connected;
+    return measure;
+}
 function liveDirty() {
     return state.customEdited || state.motionEdited || state.savedZoom !== state.trialZoom ||
         state.savedDetail !== state.trialDetail || state.saved !== state.trial || state.savedMode !== state.trialMode;
@@ -492,7 +503,7 @@ function livePane(name) {
     } else if (name === "Motion") {
         const method = choiceRow("frameMethod");
         method.querySelector(".row-label").append(el("small", "tag", state.controller ? "L1 / R1" : "[ / ]"));
-        rows.push(choiceRow("frameGeneration"), method, statsRow());
+        rows.push(choiceRow("frameGeneration"), method, statsRow(), lagRow());
     } else {
         rows.push(stepRow("volume"));
         const mic = linkRow("mic", state.muted ? "Unmute mic" : "Mute mic", undefined, () => send("mic"));

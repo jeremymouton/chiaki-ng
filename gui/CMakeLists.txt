@@ -26,6 +26,8 @@ set(SOURCE_FILES
 	src/discoverymanager.cpp
 	include/streamsession.h
 	src/streamsession.cpp
+	include/inputlagmeter.h
+	src/inputlagmeter.cpp
 	include/sessionlog.h
 	src/sessionlog.cpp
 	include/settings.h

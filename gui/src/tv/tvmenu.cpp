@@ -124,6 +124,7 @@ TvMenu::TvMenu(QmlMainWindow* window, QObject* root)
         if (session) {
             connect(session, &StreamSession::ConnectedChanged, this, &TvMenu::refresh);
             connect(session, &StreamSession::MutedChanged, this, &TvMenu::refresh);
+            connect(session->GetInputLagMeter(), &InputLagMeter::changed, this, &TvMenu::refresh);
         }
         if (d->picture)
             closePicture();
@@ -378,6 +379,7 @@ void TvMenu::sendState()
         { "split", d->window->pictureSplit() }, { "original", d->original } };
     const auto motion = d->window->frameGenerationState();
     if (!motion.isEmpty()) state.insert("motion", motion);
+    if (session) state.insert("lag", session->GetInputLagMeter()->state());
     const auto rtx = d->window->rtxVideoState();
     if (!rtx.isEmpty()) state.insert("rtxVideo", rtx);
     d->view->evaluate(
@@ -531,6 +533,9 @@ void TvMenu::receive(const QJsonObject& m)
         } else if (action == "mic") {
             if (backend->qmlSession() && backend->qmlSession()->GetConnected())
                 backend->qmlSession()->ToggleMute();
+        } else if (action == "measureLag") {
+            if (backend->qmlSession() && backend->qmlSession()->GetConnected())
+                backend->qmlSession()->GetInputLagMeter()->start();
         } else if (action == "consoleHome") {
             if (backend->qmlSession() && backend->qmlSession()->GetConnected())
                 backend->sessionGoHome();

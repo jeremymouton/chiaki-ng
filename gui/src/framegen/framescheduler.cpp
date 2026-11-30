@@ -220,6 +220,7 @@ void FrameScheduler::deliver()
 void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
 {
     const qint64 now = clock.nsecsElapsed() / 1000;
+    holdUs = 0;
     if (!fps || !FrameEngine::accepts(frame.frame) || !std::isfinite(frame.pts)) {
         if (previous || !pending.empty())
             reset();
@@ -247,6 +248,7 @@ void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
         originPts = previousPts = frame.pts;
         originUs = now;
         previous = current;
+        holdUs = lookaheadUs;
         queue({ current, frame.pts, now + lookaheadUs, lookaheadUs, true, lost });
         deliver();
         return;
@@ -277,6 +279,7 @@ void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
         longestHandoffUs = std::max(longestHandoffUs, qint64(chiaki_time_now_monotonic_us()) - delivery);
     adaptLookahead(sinceArrivalUs);
     const qint64 due = originUs + offset + lookaheadUs;
+    holdUs = std::max<qint64>(0, due - now);
     queue({ current, frame.pts, due, lookaheadUs, true, lost });
     if (steps > 1) {
         Pair pair { previous, current, previousPts, delta, due, lookaheadUs, steps };
