@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <functional>
 
 namespace {
 char comparisonTag;
@@ -125,9 +126,20 @@ void FrameScheduler::needLookahead(qint64 us)
     }
     qint64& needed = neededUs[second % neededUs.size()];
     needed = std::max(needed, us + marginUs);
-    // A frame that needs longer gets it from the next source frame on, not half a minute later.
-    if (needed > lookaheadUs)
-        lookaheadUs = std::min(needed, longestLookaheadUs());
+    // A wait that the target now covers applies from the next source frame on, not half a minute later.
+    lookaheadUs = std::max(lookaheadUs, targetLookaheadUs());
+}
+
+// The longest wait any second of the last half minute needed, leaving out its worst one in fifteen:
+// an isolated Wi-Fi burst would otherwise hold every frame of the next half minute longer, while its
+// own frames, mostly later than any look-ahead, are shown late anyway.
+qint64 FrameScheduler::targetLookaheadUs() const
+{
+    const qint64 learned = (clock.nsecsElapsed() / 1000 - learningSinceUs) / 1000000;
+    const size_t ignored = size_t(std::min<qint64>(learned, qint64(neededUs.size()))) / 15;
+    auto seconds = neededUs;
+    std::nth_element(seconds.begin(), seconds.begin() + ignored, seconds.end(), std::greater<>());
+    return std::clamp(seconds[ignored], marginUs, longestLookaheadUs());
 }
 
 void FrameScheduler::adaptLookahead(qint64 sinceArrivalUs)
@@ -135,19 +147,19 @@ void FrameScheduler::adaptLookahead(qint64 sinceArrivalUs)
     const qint64 now = clock.nsecsElapsed() / 1000;
     if (now - learningSinceUs < 1000000)
         return;
-    const qint64 target = std::clamp(*std::max_element(neededUs.begin(), neededUs.end()), marginUs, longestLookaheadUs());
+    const qint64 target = targetLookaheadUs();
     // Shortening plays the stream under 1 % fast, which is not seen.
     if (target < lookaheadUs)
         lookaheadUs = std::max(target, lookaheadUs - std::min<qint64>(sinceArrivalUs, 50000) / 128);
     const bool settled = std::abs(lookaheadUs - loggedLookaheadUs) >= 2000 && lookaheadUs == target;
     if (settled || now - loggedAtUs >= 60000000) {
         qInfo("Frame generation look-ahead %.1f ms: generated frames needed up to %.1f ms (interpolation %.1f ms), "
-              "source frames came up to %.1f ms late, %d over 20 ms, waited up to %.1f ms for this thread",
+              "source frames came up to %.1f ms late, %d over 20 ms, waited up to %.1f ms for this thread, %d frames missed their slot",
             lookaheadUs / 1000.0, longestGeneratedUs / 1000.0, jobUs / 1000.0, latestArrivalUs / 1000.0, lateArrivals,
-            longestHandoffUs / 1000.0);
+            longestHandoffUs / 1000.0, missedSlots);
         loggedAtUs = now;
         latestArrivalUs = longestGeneratedUs = longestHandoffUs = 0;
-        lateArrivals = 0;
+        lateArrivals = missedSlots = 0;
     }
     if (settled) {
         loggedLookaheadUs = lookaheadUs;
@@ -280,6 +292,7 @@ void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
     adaptLookahead(sinceArrivalUs);
     const qint64 due = originUs + offset + lookaheadUs;
     holdUs = std::max<qint64>(0, due - now);
+    missedSlots += due < now;
     queue({ current, frame.pts, due, lookaheadUs, true, lost });
     if (steps > 1) {
         Pair pair { previous, current, previousPts, delta, due, lookaheadUs, steps };
@@ -318,6 +331,7 @@ void FrameScheduler::generate(Pair pair)
             const qint64 late = clock.nsecsElapsed() / 1000 - deadline;
             needLookahead(pair.lookahead + late);
             longestGeneratedUs = std::max(longestGeneratedUs, pair.lookahead + late);
+            missedSlots += late > 0;
             if (image == pair.first || image == pair.current)
                 return;
             // Old jobs may complete after their source frame has already been shown.

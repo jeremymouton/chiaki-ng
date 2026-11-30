@@ -66,6 +66,7 @@ private:
     void deliver();
     void setStatus(const QString& value);
     qint64 longestLookaheadUs() const;
+    qint64 targetLookaheadUs() const;
     void needLookahead(qint64 us);
     void adaptLookahead(qint64 sinceArrivalUs);
     Present present;
@@ -83,7 +84,7 @@ private:
     qint64 holdUs = 0;
     qint64 retryAfterUs = 0;
     // How long a source frame waits before it is shown, so that the frames generated towards it are
-    // ready for their earlier slots. It follows the longest wait any frame needed in the last half minute.
+    // ready for their earlier slots. It follows the longest wait any second of the last half minute needed.
     qint64 lookaheadUs = 0;
     std::array<qint64, 30> neededUs {};
     qint64 neededSecond = 0;
@@ -97,6 +98,7 @@ private:
     // Frames that came over 20 ms late, and the longest wait between the decoder handing a frame
     // over and this thread taking it: a network stall shows in the first only, a busy thread in both.
     int lateArrivals = 0;
+    int missedSlots = 0;
     qint64 longestHandoffUs = 0;
     FrameGenerationMethod method = FrameGenerationMethod::Motion;
     int fps = 0;

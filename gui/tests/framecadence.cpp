@@ -205,6 +205,10 @@ int main(int argc, char** argv)
         // Arrivals up to 8 ms late keep their slots: the look-ahead covers them.
         & expectShortLookahead("uneven arrivals at 60 for 5 s",
             [&] { return play(60, [&](int i) { return Arrival { thirty(i), (i * 7) % 9 }; }, 300); }, 135, 35, 37)
+        // A Wi-Fi burst once the look-ahead has settled holds back its own frames, not the next half minute's.
+        & expectShortLookahead("one 83 ms burst at 90 after 17 s",
+            [&] { return play(90, [&](int i) { return Arrival { thirty(i), i >= 1020 && i < 1025 ? (1025 - i) * 50 / 3 : 0 }; }, 1200); },
+            1000, 120, 33)
         // A 60 fps game that drops to 30 holds one picture for the look-ahead it now needs (at most a
         // source interval plus the longest look-ahead), then has generated frames on time.
         & expectShortLookahead("60 fps game dropping to 30 at 60",
