@@ -87,6 +87,10 @@ private:
     qint64 learningSinceUs = 0;
     // The look-ahead last written to the log and shown in the menu.
     qint64 loggedLookaheadUs = 0;
+    // What the look-ahead had to cover since the last log line.
+    qint64 loggedAtUs = 0;
+    qint64 latestArrivalUs = 0;
+    qint64 longestGeneratedUs = 0;
     FrameGenerationMethod method = FrameGenerationMethod::Motion;
     int fps = 0;
     quint64 generation = 0;

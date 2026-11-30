@@ -138,9 +138,16 @@ void FrameScheduler::adaptLookahead(qint64 sinceArrivalUs)
     // Shortening plays the stream under 1 % fast, which is not seen.
     if (target < lookaheadUs)
         lookaheadUs = std::max(target, lookaheadUs - std::min<qint64>(sinceArrivalUs, 50000) / 128);
-    if (std::abs(lookaheadUs - loggedLookaheadUs) >= 2000 && lookaheadUs == target) {
+    const bool settled = std::abs(lookaheadUs - loggedLookaheadUs) >= 2000 && lookaheadUs == target;
+    if (settled || now - loggedAtUs >= 60000000) {
+        qInfo("Frame generation look-ahead %.1f ms: generated frames needed up to %.1f ms (interpolation %.1f ms), "
+              "source frames came up to %.1f ms late",
+            lookaheadUs / 1000.0, longestGeneratedUs / 1000.0, jobUs / 1000.0, latestArrivalUs / 1000.0);
+        loggedAtUs = now;
+        latestArrivalUs = longestGeneratedUs = 0;
+    }
+    if (settled) {
         loggedLookaheadUs = lookaheadUs;
-        qInfo("Frame generation look-ahead %.1f ms", lookaheadUs / 1000.0);
         // The menu shows the delay.
         if (statusChanged)
             statusChanged();
@@ -258,6 +265,7 @@ void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
     // lost frames, gets the work of one 30 fps interval, with each image held longer.
     const int steps = damaged || delta > .1 ? 1 : std::min(outputSteps(delta, fps), outputSteps(1 / 30.0, fps));
     needLookahead(now - originUs - offset);
+    latestArrivalUs = std::max(latestArrivalUs, now - originUs - offset);
     adaptLookahead(sinceArrivalUs);
     const qint64 due = originUs + offset + lookaheadUs;
     queue({ current, frame.pts, due, lookaheadUs, true, lost });
@@ -297,6 +305,7 @@ void FrameScheduler::generate(Pair pair)
             const qint64 deadline = pair.due - std::llround((1 - phase) * pair.delta * 1.e6);
             const qint64 late = clock.nsecsElapsed() / 1000 - deadline;
             needLookahead(pair.lookahead + late);
+            longestGeneratedUs = std::max(longestGeneratedUs, pair.lookahead + late);
             if (image == pair.first || image == pair.current)
                 return;
             // Old jobs may complete after their source frame has already been shown.
