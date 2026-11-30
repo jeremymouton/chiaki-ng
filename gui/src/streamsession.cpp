@@ -1425,7 +1425,9 @@ void StreamSession::InitAudio(unsigned int channels, unsigned int rate)
 	spec.channels = channels;
 	spec.format = AUDIO_S16SYS;
 	audio_out_sample_size = sizeof(int16_t) * channels;
-	spec.samples = audio_buffer_size / audio_out_sample_size;
+	// The device takes at most 10 ms at a time: a sample waits half a block on average, and the
+	// buffer setting's 50 ms block cost 20 ms more than this. The setting still bounds the queue.
+	spec.samples = qMin(audio_buffer_size / (unsigned int)audio_out_sample_size, rate / 100);
 
 	SDL_AudioSpec obtained;
 	audio_out = SDL_OpenAudioDevice(audio_out_device_name.isEmpty() ? nullptr : qUtf8Printable(audio_out_device_name), false, &spec, &obtained, false);
@@ -1459,6 +1461,7 @@ void StreamSession::InitAudio(unsigned int channels, unsigned int rate)
 		audio_out_overflow_logged = false;
 	}
 
+	audio_out_device_frames = obtained.samples;
 	SDL_PauseAudioDevice(audio_out, 0);
 	StartAudioOutDrainThread();
 
@@ -1984,6 +1987,49 @@ void StreamSession::PushAudioFrame(int16_t *og_buf, size_t samples_count)
 {
 	if(!audio_out || !audio_volume)
 		return;
+
+	{
+		uint32_t waiting = SDL_GetQueuedAudioSize(audio_out);
+		{
+			QMutexLocker locker(&audio_out_ring_mutex);
+			waiting += (uint32_t)audio_out_ring_fill;
+		}
+		// Audio that stayed queued through every dip of five seconds is delay nothing needs. It builds
+		// up at the start, after a network stall, or when the console's clock runs ahead of the sound
+		// card's. Drop it down to one frame, once it is worth two.
+		const uint32_t frame_bytes = (uint32_t)(samples_count * audio_out_sample_size);
+		audio_spare_min = qMin(audio_spare_min, waiting);
+		if(++audio_spare_frames == 500)
+		{
+			if(audio_spare_min >= 3 * frame_bytes)
+			{
+				audio_frames_to_skip = audio_spare_min / frame_bytes - 1;
+				CHIAKI_LOGI(log.GetChiakiLog(), "Audio was %u ms behind, dropping that much", audio_frames_to_skip * 10);
+			}
+			audio_spare_min = UINT32_MAX;
+			audio_spare_frames = 0;
+		}
+		audio_waiting_sum += waiting;
+		audio_waiting_min = qMin(audio_waiting_min, waiting);
+		audio_waiting_max = qMax(audio_waiting_max, waiting);
+		// 6000 frames of 10 ms: one line a minute
+		if(++audio_waiting_frames == 6000)
+		{
+			const double bytes_per_ms = audio_out_sample_size * 48.0; // the console sends 48 kHz
+			CHIAKI_LOGI(log.GetChiakiLog(), "Audio waiting to play: %.0f ms average, %.0f ms least, %.0f ms most over %u frames; the device takes %.0f ms at a time",
+				audio_waiting_sum / 6000.0 / bytes_per_ms, audio_waiting_min / bytes_per_ms, audio_waiting_max / bytes_per_ms,
+				audio_waiting_frames, audio_out_device_frames / 48.0);
+			audio_waiting_sum = 0;
+			audio_waiting_min = UINT32_MAX;
+			audio_waiting_max = 0;
+			audio_waiting_frames = 0;
+		}
+	}
+	if(audio_frames_to_skip)
+	{
+		audio_frames_to_skip--;
+		return;
+	}
 
 	QByteArray buf((int)(samples_count * audio_out_sample_size), 0);
 

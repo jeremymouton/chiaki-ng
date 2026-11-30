@@ -261,6 +261,16 @@ class StreamSession : public QObject
 		size_t audio_out_ring_write_pos = 0;
 		size_t audio_out_ring_fill = 0;
 		bool audio_out_overflow_logged = false;
+		// Audio queued for the device, sampled at every frame and logged once a minute.
+		uint64_t audio_waiting_sum = 0;
+		uint32_t audio_waiting_min = UINT32_MAX;
+		uint32_t audio_waiting_max = 0;
+		uint32_t audio_waiting_frames = 0;
+		unsigned int audio_out_device_frames = 0;
+		// The least that was queued in the current five seconds, and frames still to drop for it.
+		uint32_t audio_spare_min = UINT32_MAX;
+		uint32_t audio_spare_frames = 0;
+		uint32_t audio_frames_to_skip = 0;
 		QMutex audio_out_drain_mutex;
 		QWaitCondition audio_out_drain_wait;
 		QThread *audio_out_drain_thread = nullptr;
