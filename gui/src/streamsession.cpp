@@ -1994,21 +1994,19 @@ void StreamSession::PushAudioFrame(int16_t *og_buf, size_t samples_count)
 			QMutexLocker locker(&audio_out_ring_mutex);
 			waiting += (uint32_t)audio_out_ring_fill;
 		}
-		// Audio that stayed queued through every dip of half a minute is delay nothing needs. It builds
-		// up at the start, after a network stall, or when the console's clock runs ahead of the sound
-		// card's. Drop it down to one frame, once it is worth two. Over 5 s a Chromecast on Wi-Fi
-		// dropped 20 ms every 30 to 70 s for nothing.
 		const uint32_t frame_bytes = (uint32_t)(samples_count * audio_out_sample_size);
-		audio_spare_min = qMin(audio_spare_min, waiting);
-		if(++audio_spare_frames == 3000)
+		for(auto &spare : audio_spare)
 		{
-			if(audio_spare_min >= 3 * frame_bytes)
+			spare.min = qMin(spare.min, waiting);
+			if(++spare.frames < spare.window)
+				continue;
+			if(spare.min >= spare.trigger * frame_bytes && !audio_frames_to_skip)
 			{
-				audio_frames_to_skip = audio_spare_min / frame_bytes - 1;
+				audio_frames_to_skip = spare.min / frame_bytes - spare.keep;
 				CHIAKI_LOGI(log.GetChiakiLog(), "Audio was %u ms behind, dropping that much", audio_frames_to_skip * 10);
 			}
-			audio_spare_min = UINT32_MAX;
-			audio_spare_frames = 0;
+			spare.min = UINT32_MAX;
+			spare.frames = 0;
 		}
 		audio_waiting_sum += waiting;
 		audio_waiting_min = qMin(audio_waiting_min, waiting);

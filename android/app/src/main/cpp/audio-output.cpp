@@ -15,10 +15,17 @@
 #define BUFFER_CHUNKS_COUNT 32
 // One log line per this many 10 ms frames, as the installed build can only be read through logcat.
 #define WAITING_LOG_FRAMES 6000
-// Audio that stayed in the buffer through every dip of this many frames (half a minute) is delay
-// nothing needs. It builds up after a Wi-Fi stall delivers its audio at once. It is dropped down to
-// one frame, once it is worth two. Over 5 s the Chromecast dropped 20 ms every 30 to 70 s for nothing.
-#define SPARE_FRAMES 3000
+// Audio that stayed in the buffer through every dip of a window is delay nothing needs: a backlog of
+// `trigger` frames or more is dropped down to `keep`. A Wi-Fi stall delivers its audio at once and
+// leaves its whole length waiting, which the three-second window removes; the half-minute one takes
+// what little builds up otherwise. A 5 s window dropping to one frame cost the Chromecast 20 ms every
+// 30 to 70 s for nothing.
+struct AudioSpare
+{
+	uint32_t window, trigger, keep;
+	uint64_t min = UINT64_MAX;
+	uint32_t frames = 0;
+};
 
 using AudioBuffer = CircularBuffer<BUFFER_CHUNKS_COUNT, BUFFER_CHUNK_SIZE>;
 
@@ -50,8 +57,7 @@ struct AudioOutput
 	uint64_t waiting_min = UINT64_MAX;
 	uint64_t waiting_max = 0;
 	uint32_t waiting_frames = 0;
-	uint64_t spare_min = UINT64_MAX;
-	uint32_t spare_frames = 0;
+	AudioSpare spare[2] = {{300, 5, 2}, {3000, 3, 1}};
 	uint32_t frames_to_skip = 0;
 
 	AudioOutput() : stream_callback(this) {}
@@ -120,17 +126,19 @@ extern "C" void android_chiaki_audio_output_frame(int16_t *buf, size_t samples_c
 		ao->waiting_min = waiting;
 	if(waiting > ao->waiting_max)
 		ao->waiting_max = waiting;
-	if(waiting < ao->spare_min)
-		ao->spare_min = waiting;
-	if(++ao->spare_frames == SPARE_FRAMES)
+	for(auto &spare : ao->spare)
 	{
-		if(ao->spare_min >= 3 * buf_size)
+		if(waiting < spare.min)
+			spare.min = waiting;
+		if(++spare.frames < spare.window)
+			continue;
+		if(spare.min >= spare.trigger * buf_size && !ao->frames_to_skip)
 		{
-			ao->frames_to_skip = (uint32_t)(ao->spare_min / buf_size) - 1;
+			ao->frames_to_skip = (uint32_t)(spare.min / buf_size) - spare.keep;
 			CHIAKI_LOGI(ao->log, "Audio was %u ms behind, dropping that much", ao->frames_to_skip * 10);
 		}
-		ao->spare_min = UINT64_MAX;
-		ao->spare_frames = 0;
+		spare.min = UINT64_MAX;
+		spare.frames = 0;
 	}
 	if(++ao->waiting_frames == WAITING_LOG_FRAMES && ao->bytes_per_ms)
 	{

@@ -267,9 +267,17 @@ class StreamSession : public QObject
 		uint32_t audio_waiting_max = 0;
 		uint32_t audio_waiting_frames = 0;
 		unsigned int audio_out_device_frames = 0;
-		// The least that was queued in the current half minute, and frames still to drop for it.
-		uint32_t audio_spare_min = UINT32_MAX;
-		uint32_t audio_spare_frames = 0;
+		// Audio that stayed queued through every dip of a window is delay nothing needs: a backlog of
+		// `trigger` frames or more is dropped down to `keep`. A stall leaves its whole length queued,
+		// which the three-second window removes; the half-minute one takes the little that builds up
+		// at the start or as the console's clock runs ahead of the sound card's.
+		struct AudioSpare
+		{
+			uint32_t window, trigger, keep;
+			uint32_t min = UINT32_MAX;
+			uint32_t frames = 0;
+		};
+		AudioSpare audio_spare[2] = {{300, 5, 2}, {3000, 3, 1}};
 		uint32_t audio_frames_to_skip = 0;
 		QMutex audio_out_drain_mutex;
 		QWaitCondition audio_out_drain_wait;
