@@ -51,6 +51,7 @@ struct Counts {
     double longestGapMs = 0;
     // How much later than the look-ahead after its timestamp the last picture was shown.
     double lastLagMs = 0;
+    int lookaheadMs = 0;
 };
 
 // One transport frame of the 60 Hz stream: the game's pan, how late it arrives, frames the decoder
@@ -93,6 +94,7 @@ Counts play(int fps, const std::function<Arrival(int)>& at, int frames = 60)
     while (clock.nsecsElapsed() < frames * 1000000000LL / 60 + 300000000LL)
         QCoreApplication::processEvents(QEventLoop::AllEvents, 1);
     counts.generated = scheduler.generatedFrames();
+    counts.lookaheadMs = scheduler.delayMs();
     counts.originals -= int(counts.generated);
     return counts;
 }
@@ -111,6 +113,21 @@ bool expectCaughtUp(const char* name, Counts counts, double maxLagMs)
     std::printf("%s: %d source + %llu generated, last picture %.1f ms late\n", name, counts.originals, counts.generated,
         counts.lastLagMs);
     return counts.lastLagMs <= maxLagMs;
+}
+
+// After a few seconds the look-ahead has come down to what the frames needed, and stays smooth.
+// One stall of this machine keeps the look-ahead long for half a minute, so a run may be repeated.
+bool expectShortLookahead(const char* name, const std::function<Counts()>& run, int minGenerated, double maxGapMs,
+    int maxLookaheadMs)
+{
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        const Counts counts = run();
+        std::printf("%s: %d source + %llu generated, longest gap %.1f ms, look-ahead %d ms\n", name, counts.originals,
+            counts.generated, counts.longestGapMs, counts.lookaheadMs);
+        if (int(counts.generated) >= minGenerated && counts.longestGapMs <= maxGapMs && counts.lookaheadMs <= maxLookaheadMs)
+            return true;
+    }
+    return false;
 }
 
 bool expect(const char* name, Counts counts, int minOriginals, int maxOriginals, int minGenerated, int maxGenerated)
@@ -176,6 +193,18 @@ int main(int argc, char** argv)
         // A Wi-Fi stall holds frames 20 to 39 for 333 ms and delivers them together; the frames after it
         // must be shown on their normal schedule again, not 333 ms behind.
         & expectCaughtUp("333 ms stall at 90",
-            play(90, [&](int i) { return Arrival { thirty(i), i >= 20 && i < 40 ? (40 - i) * 50 / 3 : 0 }; }, 90), 10);
+            play(90, [&](int i) { return Arrival { thirty(i), i >= 20 && i < 40 ? (40 - i) * 50 / 3 : 0 }; }, 90), 10)
+        // A midpoint needs half a source interval plus the time to make it, not the full 39.5 ms.
+        & expectShortLookahead("30 fps game at 60 for 5 s", [&] { return play(60, [&](int i) { return steady(thirty(i)); }, 300); }, 135, 30, 30)
+        // With nothing to generate there is nothing to wait for.
+        & expectShortLookahead("60 fps game at 60 for 5 s", [&] { return play(60, [](int i) { return steady(2 * i); }, 300); }, 0, 30, 10)
+        // Arrivals up to 8 ms late keep their slots: the look-ahead covers them.
+        & expectShortLookahead("uneven arrivals at 60 for 5 s",
+            [&] { return play(60, [&](int i) { return Arrival { thirty(i), (i * 7) % 9 }; }, 300); }, 135, 35, 37)
+        // A 60 fps game that drops to 30 holds one picture for the look-ahead it now needs (at most a
+        // source interval plus the longest look-ahead), then has generated frames on time.
+        & expectShortLookahead("60 fps game dropping to 30 at 60",
+            [&] { return play(60, [](int i) { return steady(i < 240 ? 2 * i : 480 + 4 * ((i - 240) / 2)); }, 360); },
+            50, 80, 40);
     return ok ? 0 : 1;
 }

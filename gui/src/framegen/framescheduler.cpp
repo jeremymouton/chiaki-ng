@@ -6,6 +6,8 @@
 
 namespace {
 char comparisonTag;
+// Spare time kept before a frame's slot for the timer and the GUI thread.
+constexpr qint64 marginUs = 3000;
 
 void freeComparisonFrame(void *, uint8_t *data)
 {
@@ -80,6 +82,9 @@ void FrameScheduler::setRate(int value, FrameGenerationMethod newMethod)
     fps = value;
     method = newMethod;
     reset();
+    lookaheadUs = longestLookaheadUs();
+    neededUs.fill(0);
+    learningSinceUs = clock.nsecsElapsed() / 1000;
     if (fps && !warmed)
         warmUp();
 }
@@ -93,7 +98,7 @@ bool FrameScheduler::keepsFramesOnGpu() const
 #endif
 }
 
-qint64 FrameScheduler::presentationDelayUs() const
+qint64 FrameScheduler::longestLookaheadUs() const
 {
 #ifdef CHIAKI_RIFE
     // Lets the larger RIFE model finish a 60 fps midpoint, and the smaller one two frames at 90.
@@ -105,7 +110,38 @@ qint64 FrameScheduler::presentationDelayUs() const
 
 int FrameScheduler::delayMs() const
 {
-    return int((presentationDelayUs() + 500) / 1000);
+    return int((lookaheadUs + 500) / 1000);
+}
+
+// Records the look-ahead a frame would have needed to be ready a margin before its slot.
+void FrameScheduler::needLookahead(qint64 us)
+{
+    const qint64 second = clock.elapsed() / 1000;
+    if (second != neededSecond) {
+        for (qint64 s = std::max(neededSecond + 1, second - qint64(neededUs.size()) + 1); s <= second; ++s)
+            neededUs[s % neededUs.size()] = 0;
+        neededSecond = second;
+    }
+    qint64& needed = neededUs[second % neededUs.size()];
+    needed = std::max(needed, us + marginUs);
+    // A frame that needs longer gets it from the next source frame on, not half a minute later.
+    if (needed > lookaheadUs)
+        lookaheadUs = std::min(needed, longestLookaheadUs());
+}
+
+void FrameScheduler::adaptLookahead(qint64 sinceArrivalUs)
+{
+    const qint64 now = clock.nsecsElapsed() / 1000;
+    if (now - learningSinceUs < 1000000)
+        return;
+    const qint64 target = std::clamp(*std::max_element(neededUs.begin(), neededUs.end()), marginUs, longestLookaheadUs());
+    // Shortening plays the stream under 1 % fast, which is not seen.
+    if (target < lookaheadUs)
+        lookaheadUs = std::max(target, lookaheadUs - std::min<qint64>(sinceArrivalUs, 50000) / 128);
+    if (std::abs(lookaheadUs - loggedLookaheadUs) >= 2000 && lookaheadUs == target) {
+        loggedLookaheadUs = lookaheadUs;
+        qInfo("Frame generation look-ahead %.1f ms", lookaheadUs / 1000.0);
+    }
 }
 
 // The first interpolation compiles the GPU kernels, which can take most of a second.
@@ -151,7 +187,7 @@ void FrameScheduler::deliver()
         for (auto it = pending.begin(); it != end; ++it)
             if (it->original)
                 best = it;
-        const double pts = best->pts;
+        const double pts = best->pts + best->lookahead / 1.e6;
         int lost = 0;
         for (auto it = pending.begin(); it != end; ++it)
             lost += it->lost;
@@ -160,7 +196,7 @@ void FrameScheduler::deliver()
         lastPts = std::prev(end)->pts;
         pending.erase(pending.begin(), end);
         if (image)
-            present({ image, pts + presentationDelayUs() / 1.e6, 1.0 / fps, false }, lost, 0);
+            present({ image, pts, 1.0 / fps, false }, lost, 0);
     }
     if (!pending.empty()) {
         const qint64 waitUs = pending.front().due - clock.nsecsElapsed() / 1000;
@@ -198,7 +234,7 @@ void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
         originPts = previousPts = frame.pts;
         originUs = now;
         previous = current;
-        queue({ current, frame.pts, now + presentationDelayUs(), true, lost });
+        queue({ current, frame.pts, now + lookaheadUs, lookaheadUs, true, lost });
         deliver();
         return;
     }
@@ -215,13 +251,15 @@ void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
     const bool damaged = frame.recovered || lost;
     if (!damaged && delta < .025 && repeatsFrame(previous.get(), current.get()))
         return;
-    const qint64 due = originUs + offset + presentationDelayUs();
     // Nothing is generated towards a damaged picture or across a long gap. A shorter gap, such as
     // lost frames, gets the work of one 30 fps interval, with each image held longer.
     const int steps = damaged || delta > .1 ? 1 : std::min(outputSteps(delta, fps), outputSteps(1 / 30.0, fps));
-    queue({ current, frame.pts, due, true, lost });
+    needLookahead(now - originUs - offset);
+    adaptLookahead(sinceArrivalUs);
+    const qint64 due = originUs + offset + lookaheadUs;
+    queue({ current, frame.pts, due, lookaheadUs, true, lost });
     if (steps > 1) {
-        Pair pair { previous, current, previousPts, delta, due, steps };
+        Pair pair { previous, current, previousPts, delta, due, lookaheadUs, steps };
         if (busy)
             waiting = std::move(pair);
         else
@@ -248,17 +286,20 @@ void FrameScheduler::generate(Pair pair)
 {
     busy = true;
     // A bridged gap starts late whatever the interpolator, so speed is judged as for a normal pair.
-    const double budget = frameBudget(std::min(pair.delta, 1 / 30.0), pair.steps, presentationDelayUs() / 1.e6);
+    // The model is chosen for the longest look-ahead; the look-ahead then follows the time it takes.
+    const double budget = frameBudget(std::min(pair.delta, 1 / 30.0), pair.steps, longestLookaheadUs() / 1.e6);
     worker.start([this, pair = std::move(pair), gen = generation, method = method, budget] {
         const auto enqueue = [this, pair](int step, const VideoFrameRef& image) {
-            if (image == pair.first || image == pair.current)
-                return;
             const double phase = double(step) / pair.steps;
             const qint64 deadline = pair.due - std::llround((1 - phase) * pair.delta * 1.e6);
+            const qint64 late = clock.nsecsElapsed() / 1000 - deadline;
+            needLookahead(pair.lookahead + late);
+            if (image == pair.first || image == pair.current)
+                return;
             // Old jobs may complete after their source frame has already been shown.
-            if (clock.nsecsElapsed() / 1000 - deadline < 1000000 / fps) {
+            if (late < 1000000 / fps) {
                 if (compare) attachComparisonFrame(image.get(), pair.first.get());
-                queue({ image, pair.start + phase * pair.delta, deadline, false });
+                queue({ image, pair.start + phase * pair.delta, deadline, pair.lookahead, false });
             }
         };
         int published = 0;

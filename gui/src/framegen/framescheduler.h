@@ -11,6 +11,7 @@ using FrameEngine = VulkanFrames;
 #include <QElapsedTimer>
 #include <QThreadPool>
 #include <QTimer>
+#include <array>
 #include <deque>
 #include <functional>
 #include <optional>
@@ -45,6 +46,7 @@ private:
         VideoFrameRef image;
         double pts;
         qint64 due;
+        qint64 lookahead;
         bool original;
         int lost = 0;
     };
@@ -52,6 +54,7 @@ private:
         VideoFrameRef first, current;
         double start, delta;
         qint64 due;
+        qint64 lookahead;
         int steps;
     };
     void queue(Output output);
@@ -60,7 +63,9 @@ private:
     void warmUp();
     void deliver();
     void setStatus(const QString& value);
-    qint64 presentationDelayUs() const;
+    qint64 longestLookaheadUs() const;
+    void needLookahead(qint64 us);
+    void adaptLookahead(qint64 sinceArrivalUs);
     Present present;
     FrameEngine engine;
     QThreadPool worker;
@@ -74,6 +79,13 @@ private:
     qint64 originUs = 0;
     qint64 lastArrivalUs = 0;
     qint64 retryAfterUs = 0;
+    // How long a source frame waits before it is shown, so that the frames generated towards it are
+    // ready for their earlier slots. It follows the longest wait any frame needed in the last half minute.
+    qint64 lookaheadUs = 0;
+    std::array<qint64, 30> neededUs {};
+    qint64 neededSecond = 0;
+    qint64 learningSinceUs = 0;
+    qint64 loggedLookaheadUs = 0;
     FrameGenerationMethod method = FrameGenerationMethod::Motion;
     int fps = 0;
     quint64 generation = 0;
