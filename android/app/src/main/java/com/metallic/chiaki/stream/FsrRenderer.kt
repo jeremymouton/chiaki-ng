@@ -4,6 +4,7 @@ package com.metallic.chiaki.stream
 
 import android.content.res.AssetManager
 import android.graphics.SurfaceTexture
+import android.hardware.DataSpace
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.EGLContext
@@ -13,6 +14,7 @@ import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES30
 import android.opengl.Matrix
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
@@ -22,13 +24,21 @@ import java.util.concurrent.CountDownLatch
 
 private const val TAG = "FsrRenderer"
 
+// vUvBH and vUvDF are the pixels above and below, and left and right, of vUv on the screen.
 private const val VERTEX_SHADER = """#version 300 es
 uniform mat4 uTexMatrix;
+uniform vec2 uPixel;
 out highp vec2 vUv;
+out highp vec4 vUvBH;
+out highp vec4 vUvDF;
 void main()
 {
 	vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
 	vUv = (uTexMatrix * vec4(p, 0.0, 1.0)).xy;
+	vec2 dx = (uTexMatrix * vec4(uPixel.x, 0.0, 0.0, 0.0)).xy;
+	vec2 dy = (uTexMatrix * vec4(0.0, uPixel.y, 0.0, 0.0)).xy;
+	vUvBH = vec4(vUv - dy, vUv + dy);
+	vUvDF = vec4(vUv - dx, vUv + dx);
 	gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }
 """
@@ -47,10 +57,18 @@ void main()
 }
 """
 
+// The Chromecast's decoder labels its frames with these dataspaces from before Android 7's
+// standard, transfer and range fields. All three are video range.
+private const val LEGACY_BT601_625 = 0x102
+private const val LEGACY_BT601_525 = 0x103
+private const val LEGACY_BT709 = 0x104
+
 /**
  * Draws decoded frames into [output] sharpened by AMD FSR 1.0's RCAS pass. The decoder
- * renders into [input]. Each frame is copied once out of the decoder's external texture at
- * screen size, then RCAS draws it into the window. All GL work runs on one thread.
+ * renders into [input]. Where the GPU hands out the decoder's Y'CbCr samples as they are, RCAS
+ * reads them in one pass (13 ms per 1080p frame on the Chromecast's Mali-G31). Otherwise each
+ * frame is copied once out of the decoder's external texture at screen size, then RCAS draws
+ * the copy into the window (19 ms). All GL work runs on one thread.
  *
  * FSR's upscaler (EASU) is left out: on the Chromecast's Mali-G31 it took 151 ms per 1080p frame.
  */
@@ -82,6 +100,11 @@ class FsrRenderer(
 	private var copyFramebuffer = 0
 	private var copyProgram = 0
 	private var rcasProgram = 0
+	private lateinit var yuvRcasSource: String
+	// One-pass programs by the GL_EXT_YUV_target name of the Y'CbCr encoding they convert; 0 for
+	// one that did not build.
+	private val yuvRcasPrograms = HashMap<String, Int>()
+	private var yuvTarget = false
 	private val texMatrix = FloatArray(16)
 	private val identity = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
 
@@ -157,6 +180,8 @@ class FsrRenderer(
 
 		copyProgram = program(VERTEX_SHADER, COPY_SHADER)
 		rcasProgram = program(VERTEX_SHADER, assets.open("fsr/rcas.frag").bufferedReader().readText())
+		yuvRcasSource = assets.open("fsr/rcas_yuv.frag").bufferedReader().readText()
+		yuvTarget = GLES30.glGetString(GLES30.GL_EXTENSIONS).split(' ').contains("GL_EXT_YUV_target")
 
 		val ids = IntArray(1)
 		GLES30.glGenTextures(1, ids, 0)
@@ -218,8 +243,14 @@ class FsrRenderer(
 			GLES30.glFinish()
 		val start = System.nanoTime()
 
-		pass(copyProgram, copyFramebuffer, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexture, texMatrix)
-		pass(rcasProgram, 0, GLES30.GL_TEXTURE_2D, copyTexture, identity)
+		val yuvRcas = yuvRcasProgram()
+		if(yuvRcas != 0)
+			pass(yuvRcas, 0, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexture, texMatrix)
+		else
+		{
+			pass(copyProgram, copyFramebuffer, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexture, texMatrix)
+			pass(rcasProgram, 0, GLES30.GL_TEXTURE_2D, copyTexture, identity)
+		}
 
 		if(timed)
 		{
@@ -229,6 +260,36 @@ class FsrRenderer(
 		EGL14.eglSwapBuffers(display, window)
 		drawn++
 		logStats()
+	}
+
+	/** The one-pass program for the current frame, or 0 when its samples need the copy. */
+	private fun yuvRcasProgram(): Int
+	{
+		if(!yuvTarget || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU)
+			return 0
+		val space = surfaceTexture.dataSpace
+		// Video range only: the shader stretches luma from 16 to 235 itself.
+		val limited = DataSpace.getRange(space) == DataSpace.RANGE_LIMITED
+		val standard = when
+		{
+			space == LEGACY_BT709 || (limited && DataSpace.getStandard(space) == DataSpace.STANDARD_BT709) -> "itu_709"
+			space == LEGACY_BT601_625 || space == LEGACY_BT601_525 || (limited && DataSpace.getStandard(space) in
+				intArrayOf(DataSpace.STANDARD_BT601_625, DataSpace.STANDARD_BT601_525)) -> "itu_601"
+			else -> return 0
+		}
+		return yuvRcasPrograms.getOrPut(standard) {
+			try
+			{
+				program(VERTEX_SHADER, yuvRcasSource.replace("STANDARD", standard)).also {
+					Log.i(TAG, "Sharpening $standard samples in one pass")
+				}
+			}
+			catch(e: IllegalStateException)
+			{
+				Log.w(TAG, "One-pass sharpening unavailable", e)
+				0
+			}
+		}
 	}
 
 	private fun pass(program: Int, framebuffer: Int, textureTarget: Int, texture: Int, matrix: FloatArray)
@@ -241,6 +302,7 @@ class FsrRenderer(
 		GLES30.glUniform1i(GLES30.glGetUniformLocation(program, "uSource"), 0)
 		GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(program, "uTexMatrix"), 1, false, matrix, 0)
 		GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uSharpness"), sharpness)
+		GLES30.glUniform2f(GLES30.glGetUniformLocation(program, "uPixel"), 1f / outputWidth, 1f / outputHeight)
 		GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 	}
 
@@ -272,6 +334,7 @@ class FsrRenderer(
 			GLES30.glDeleteTextures(2, intArrayOf(copyTexture, externalTexture), 0)
 			GLES30.glDeleteProgram(copyProgram)
 			GLES30.glDeleteProgram(rcasProgram)
+			yuvRcasPrograms.values.forEach { GLES30.glDeleteProgram(it) }
 		}
 		EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
 		if(::window.isInitialized)
