@@ -2,6 +2,7 @@
 
 package com.metallic.chiaki.tv
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Color
@@ -33,6 +34,9 @@ import com.metallic.chiaki.lib.RegistInfo
 import com.metallic.chiaki.lib.Target
 import com.metallic.chiaki.main.MainViewModel
 import com.metallic.chiaki.regist.RegistExecuteViewModel
+import com.metallic.chiaki.session.DualSense
+import com.metallic.chiaki.session.InputDeviceInfo
+import com.metallic.chiaki.session.output.RawOutputAccess
 import com.metallic.chiaki.stream.StreamActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -60,6 +64,14 @@ class TvMenuActivity: ComponentActivity()
 	private lateinit var viewModel: MainViewModel
 	private lateinit var preferences: Preferences
 	private lateinit var psn: PsnAccount
+
+	// A dialog over the stream would interrupt it, so the Bluetooth permission is asked
+	// before connecting, like MainActivity does; denial falls back to the standard output.
+	private var pendingConnectInfo: ConnectInfo? = null
+	private val bluetoothPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+		pendingConnectInfo?.let { startStream(it) }
+		pendingConnectInfo = null
+	}
 
 	private var ready = false
 	private var hosts = listOf<DisplayHost>()
@@ -291,7 +303,19 @@ class TvMenuActivity: ComponentActivity()
 			wakeAndConnect(host)
 			return
 		}
-		val connectInfo = ConnectInfo(host.isPS5, host.host, registeredHost.rpRegistKey, registeredHost.rpKey, preferences.videoProfile)
+		val connectInfo = ConnectInfo(host.isPS5, host.host, registeredHost.rpRegistKey, registeredHost.rpKey, preferences.videoProfile,
+			DualSense.shouldEnable(preferences.dualSenseMode, InputDeviceInfo.snapshot()))
+		if(connectInfo.enableDualSense && RawOutputAccess.of(this, preferences) == RawOutputAccess.NEEDS_PERMISSION)
+		{
+			pendingConnectInfo = connectInfo
+			bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+		}
+		else
+			startStream(connectInfo)
+	}
+
+	private fun startStream(connectInfo: ConnectInfo)
+	{
 		startActivity(Intent(this, StreamActivity::class.java).putExtra(StreamActivity.EXTRA_CONNECT_INFO, connectInfo))
 	}
 

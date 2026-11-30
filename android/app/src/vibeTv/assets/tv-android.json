@@ -4,6 +4,7 @@
     "swapCrossMoon": {"label": "Swap Cross and Circle", "group": "Input", "toggle": true},
     "rumbleEnabled": {"label": "Rumble", "group": "Input", "toggle": true},
     "motionEnabled": {"label": "Motion sensors", "group": "Input", "toggle": true},
+    "adaptiveTriggers": {"label": "Adaptive triggers", "group": "Input", "toggle": true, "help": "Sends trigger resistance, rumble and light effects to a paired DualSense over Bluetooth. Experimental: it uses a hidden Android API and may not work on every device."},
     "fsrSharpening": {"label": "FSR sharpening", "group": "Picture", "toggle": true, "help": "Sharpens fine detail with AMD FSR's RCAS pass. Applies to 30 fps streams, from the next one."},
     "fsrSharpness": {"label": "Sharpness", "group": "Picture", "min": 0, "max": 100, "step": 5, "requires": {"fsrSharpening": true}}
 }
