@@ -85,6 +85,7 @@ private:
     std::array<qint64, 30> neededUs {};
     qint64 neededSecond = 0;
     qint64 learningSinceUs = 0;
+    // The look-ahead last written to the log and shown in the menu.
     qint64 loggedLookaheadUs = 0;
     FrameGenerationMethod method = FrameGenerationMethod::Motion;
     int fps = 0;

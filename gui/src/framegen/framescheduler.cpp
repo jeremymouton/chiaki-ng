@@ -141,6 +141,9 @@ void FrameScheduler::adaptLookahead(qint64 sinceArrivalUs)
     if (std::abs(lookaheadUs - loggedLookaheadUs) >= 2000 && lookaheadUs == target) {
         loggedLookaheadUs = lookaheadUs;
         qInfo("Frame generation look-ahead %.1f ms", lookaheadUs / 1000.0);
+        // The menu shows the delay.
+        if (statusChanged)
+            statusChanged();
     }
 }
 
