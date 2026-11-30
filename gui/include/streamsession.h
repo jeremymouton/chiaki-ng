@@ -267,7 +267,7 @@ class StreamSession : public QObject
 		uint32_t audio_waiting_max = 0;
 		uint32_t audio_waiting_frames = 0;
 		unsigned int audio_out_device_frames = 0;
-		// The least that was queued in the current five seconds, and frames still to drop for it.
+		// The least that was queued in the current half minute, and frames still to drop for it.
 		uint32_t audio_spare_min = UINT32_MAX;
 		uint32_t audio_spare_frames = 0;
 		uint32_t audio_frames_to_skip = 0;

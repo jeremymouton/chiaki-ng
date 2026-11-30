@@ -1994,12 +1994,13 @@ void StreamSession::PushAudioFrame(int16_t *og_buf, size_t samples_count)
 			QMutexLocker locker(&audio_out_ring_mutex);
 			waiting += (uint32_t)audio_out_ring_fill;
 		}
-		// Audio that stayed queued through every dip of five seconds is delay nothing needs. It builds
+		// Audio that stayed queued through every dip of half a minute is delay nothing needs. It builds
 		// up at the start, after a network stall, or when the console's clock runs ahead of the sound
-		// card's. Drop it down to one frame, once it is worth two.
+		// card's. Drop it down to one frame, once it is worth two. Over 5 s a Chromecast on Wi-Fi
+		// dropped 20 ms every 30 to 70 s for nothing.
 		const uint32_t frame_bytes = (uint32_t)(samples_count * audio_out_sample_size);
 		audio_spare_min = qMin(audio_spare_min, waiting);
-		if(++audio_spare_frames == 500)
+		if(++audio_spare_frames == 3000)
 		{
 			if(audio_spare_min >= 3 * frame_bytes)
 			{
