@@ -164,6 +164,11 @@ class Preferences(context: Context)
 		get() = sharedPreferences.getBoolean(buttonHapticEnabledKey, true)
 		set(value) { sharedPreferences.edit().putBoolean(buttonHapticEnabledKey, value).apply() }
 
+	val wifiStreamingModeKey get() = resources.getString(R.string.preferences_wifi_streaming_mode_key)
+	var wifiStreamingMode
+		get() = sharedPreferences.getBoolean(wifiStreamingModeKey, false)
+		set(value) { sharedPreferences.edit().putBoolean(wifiStreamingModeKey, value).apply() }
+
 	val logVerboseKey get() = resources.getString(R.string.preferences_log_verbose_key)
 	var logVerbose
 		get() = sharedPreferences.getBoolean(logVerboseKey, false)

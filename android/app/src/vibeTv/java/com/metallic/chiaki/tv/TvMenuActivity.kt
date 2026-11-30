@@ -183,6 +183,8 @@ class TvMenuActivity: ComponentActivity()
 				.put("Input", "Set up your controller.")
 				.put("General", "Logs for troubleshooting."))
 			.put("oneStreamProfile", true)
+			.put("help", JSONObject().put("wifiStreamingMode",
+				"Keeps Wi-Fi in its low-latency mode while you play. Android still decides when to search for other networks."))
 		web.evaluateJavascript("window.tvUpdate($state)", null)
 	}
 

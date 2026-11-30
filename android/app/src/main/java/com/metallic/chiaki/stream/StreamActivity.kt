@@ -6,6 +6,7 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.app.AlertDialog
 import android.graphics.Matrix
+import android.net.wifi.WifiManager
 import android.os.*
 import android.view.*
 import android.widget.EditText
@@ -57,6 +58,7 @@ class StreamActivity : AppCompatActivity()
 	private lateinit var insetsController: WindowInsetsControllerCompat
 
 	private val uiVisibilityHandler = Handler(Looper.getMainLooper())
+	private var wifiLock: WifiManager.WifiLock? = null
 
 	override fun onCreate(savedInstanceState: Bundle?)
 	{
@@ -194,12 +196,30 @@ class StreamActivity : AppCompatActivity()
 		super.onResume()
 		hideSystemUI()
 		viewModel.session.resume()
+		holdWifi()
 	}
 
 	override fun onPause()
 	{
 		super.onPause()
 		viewModel.session.pause()
+		wifiLock?.release()
+		wifiLock = null
+	}
+
+	// Wi-Fi streaming mode. Android keeps the scan schedule to itself; an app can only ask for
+	// Wi-Fi's low-latency mode (no power save) while it is in front.
+	private fun holdWifi()
+	{
+		if(!Preferences(this).wifiStreamingMode)
+			return
+		val mode = if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+			else @Suppress("DEPRECATION") WifiManager.WIFI_MODE_FULL_HIGH_PERF
+		val wifi = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
+		wifiLock = wifi.createWifiLock(mode, "Chiaki stream").apply {
+			setReferenceCounted(false)
+			acquire()
+		}
 	}
 
 	override fun onDestroy()

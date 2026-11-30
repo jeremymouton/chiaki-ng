@@ -51,6 +51,7 @@ fun settingValues(preferences: Preferences): JSONObject
 		.put("fsrSharpening", preferences.fsrSharpening)
 		.put("fsrSharpness", preferences.fsrSharpness)
 		.put("logVerbose", preferences.logVerbose)
+		.put("wifiStreamingMode", preferences.wifiStreamingMode)
 	val resolution = Preferences.resolutionAll.indexOf(preferences.resolution) + 1
 	val fps = preferences.fps.value.toInt()
 	val bitrate = preferences.bitrate ?: 0
@@ -79,6 +80,7 @@ fun writeSetting(preferences: Preferences, key: String, value: Any?)
 		key == "fsrSharpening" -> preferences.fsrSharpening = value as? Boolean ?: return
 		key == "fsrSharpness" -> preferences.fsrSharpness = (value as? Number ?: return).toInt()
 		key == "logVerbose" -> preferences.logVerbose = value as? Boolean ?: return
+		key == "wifiStreamingMode" -> preferences.wifiStreamingMode = value as? Boolean ?: return
 		key.startsWith("resolution") ->
 			preferences.resolution = Preferences.resolutionAll.getOrNull((value as? Int ?: return) - 1) ?: return
 		key.startsWith("fps") ->
