@@ -23,6 +23,7 @@ CHIAKI_EXPORT uint64_t chiaki_time_now_monotonic_us()
 #else
 	struct timespec time;
 	clock_gettime(CLOCK_MONOTONIC, &time);
-	return time.tv_sec * 1000000 + time.tv_nsec / 1000;
+	// time_t is 32 bits on 32-bit Android: without the cast the product wraps every 71.6 minutes
+	return (uint64_t)time.tv_sec * 1000000 + (uint64_t)time.tv_nsec / 1000;
 #endif
 }
