@@ -5,7 +5,6 @@
 
 #include <string.h>
 
-#define FEEDBACK_STATE_TIMEOUT_MIN_MS 8 // minimum time to wait between sending 2 packets
 #define FEEDBACK_STATE_TIMEOUT_MAX_MS 200 // maximum time to wait between sending 2 packets
 
 // One log line per this long with how many packets went out, to see what a controller and its
@@ -144,6 +143,14 @@ static bool controller_state_equals_for_feedback_state(ChiakiControllerState *a,
 	return true;
 }
 
+CHIAKI_EXPORT uint64_t chiaki_feedback_sender_state_wait_ms(const ChiakiControllerState *sent, const ChiakiControllerState *now, uint64_t ms_since_sent)
+{
+	if(sent->left_x != now->left_x || sent->left_y != now->left_y
+		|| sent->right_x != now->right_x || sent->right_y != now->right_y)
+		return 0;
+	return ms_since_sent < CHIAKI_FEEDBACK_MOTION_INTERVAL_MS ? CHIAKI_FEEDBACK_MOTION_INTERVAL_MS - ms_since_sent : 0;
+}
+
 static void feedback_sender_send_state(ChiakiFeedbackSender *feedback_sender, const ChiakiControllerState *state)
 {
 	ChiakiFeedbackState feedback_state;
@@ -261,6 +268,8 @@ static void *feedback_sender_thread_func(void *user)
 	unsigned int state_count_second = 0;
 	unsigned int state_count_second_max = 0;
 	unsigned int history_count = 0;
+	// a motion-only change is waiting for its turn
+	bool state_deferred = false;
 	while(true)
 	{
 		if(feedback_sender->history_packet_len == 0)
@@ -269,6 +278,13 @@ static void *feedback_sender_thread_func(void *user)
 			uint64_t next_timeout = FEEDBACK_STATE_TIMEOUT_MAX_MS;
 			if(now_ms - last_feedback_state_ms < FEEDBACK_STATE_TIMEOUT_MAX_MS)
 				next_timeout = FEEDBACK_STATE_TIMEOUT_MAX_MS - (now_ms - last_feedback_state_ms);
+			if(state_deferred)
+			{
+				uint64_t wait_ms = chiaki_feedback_sender_state_wait_ms(&feedback_sender->controller_state_prev,
+					&feedback_sender->controller_state, now_ms - last_feedback_state_ms);
+				if(wait_ms < next_timeout)
+					next_timeout = wait_ms;
+			}
 			// wake up in time for the next tail resend of the last history packet
 			if(feedback_sender->history_tail_resends < FEEDBACK_HISTORY_TAIL_COUNT)
 			{
@@ -299,15 +315,20 @@ static void *feedback_sender_thread_func(void *user)
 		uint8_t history_event_count = 0;
 		ChiakiSeqNum16 history_packet_seq_num = 0;
 
-		if(feedback_sender->controller_state_changed)
+		if(feedback_sender->controller_state_changed || state_deferred)
 		{
-			// TODO: FEEDBACK_STATE_TIMEOUT_MIN_MS
 			feedback_sender->controller_state_changed = false;
+			state_deferred = false;
 			send_feedback_state = true;
 
 			// don't need to send feedback state if nothing relevant changed
 			if(controller_state_equals_for_feedback_state(&state_now, &feedback_sender->controller_state_prev))
 				send_feedback_state = false;
+			else if(chiaki_feedback_sender_state_wait_ms(&feedback_sender->controller_state_prev, &state_now, now_ms - last_feedback_state_ms))
+			{
+				send_feedback_state = false;
+				state_deferred = true;
+			}
 		} // else: timeout
 
 		if(feedback_sender->history_packet_len > 0)

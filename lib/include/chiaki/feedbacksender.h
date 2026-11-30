@@ -54,6 +54,21 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_init(ChiakiFeedbackSender *
 CHIAKI_EXPORT void chiaki_feedback_sender_fini(ChiakiFeedbackSender *feedback_sender);
 CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_set_controller_state(ChiakiFeedbackSender *feedback_sender, ChiakiControllerState *state);
 
+/**
+ * How long a state that differs from the one last sent waits before it goes out.
+ *
+ * A stick change goes at once. A change in the motion sensors alone waits until
+ * CHIAKI_FEEDBACK_MOTION_INTERVAL_MS have passed since the last state packet: a controller that
+ * is held, or a Steam Deck lying on a table, changes its motion values at every sensor report, and
+ * the 250 packets a second this made tripled the delayed packets on a 2.4 GHz link.
+ *
+ * @param ms_since_sent time since the last state packet
+ * @return ms to wait, 0 to send now
+ */
+CHIAKI_EXPORT uint64_t chiaki_feedback_sender_state_wait_ms(const ChiakiControllerState *sent, const ChiakiControllerState *now, uint64_t ms_since_sent);
+
+#define CHIAKI_FEEDBACK_MOTION_INTERVAL_MS 8
+
 #ifdef __cplusplus
 }
 #endif
