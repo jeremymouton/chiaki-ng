@@ -3,6 +3,7 @@
 #include <munit.h>
 
 #include <chiaki/seqnum.h>
+#include <chiaki/packetstats.h>
 
 
 static MunitResult test_seq_num_16(const MunitParameter params[], void *user)
@@ -50,6 +51,33 @@ static MunitResult test_seq_num_32(const MunitParameter params[], void *user)
 
 
 
+static MunitResult test_packet_stats_wrap(const MunitParameter params[], void *user)
+{
+	ChiakiPacketStats stats;
+	munit_assert_int(chiaki_packet_stats_init(&stats), ==, CHIAKI_ERR_SUCCESS);
+	uint64_t received, lost;
+	for(ChiakiSeqNum16 seq = 1; seq <= 65000; seq++)
+		chiaki_packet_stats_push_seq(&stats, seq);
+	chiaki_packet_stats_get(&stats, true, &received, &lost);
+
+	// across the wrap, one packet missing
+	for(uint32_t i = 65001; i <= 65536 + 100; i++)
+		if(i != 65530)
+			chiaki_packet_stats_push_seq(&stats, (ChiakiSeqNum16)i);
+	chiaki_packet_stats_get(&stats, true, &received, &lost);
+	munit_assert_uint64(received, ==, 635);
+	munit_assert_uint64(lost, ==, 1);
+
+	// a resent packet counts twice and loses nothing
+	chiaki_packet_stats_push_seq(&stats, 101);
+	chiaki_packet_stats_push_seq(&stats, 101);
+	chiaki_packet_stats_get(&stats, true, &received, &lost);
+	munit_assert_uint64(lost, ==, 0);
+
+	chiaki_packet_stats_fini(&stats);
+	return MUNIT_OK;
+}
+
 MunitTest tests_seq_num[] = {
 	{
 		"/seq_num_16",
@@ -62,6 +90,14 @@ MunitTest tests_seq_num[] = {
 	{
 		"/seq_num_32",
 		test_seq_num_32,
+		NULL,
+		NULL,
+		MUNIT_TEST_OPTION_NONE,
+		NULL
+	},
+	{
+		"/packet_stats_wrap",
+		test_packet_stats_wrap,
 		NULL,
 		NULL,
 		MUNIT_TEST_OPTION_NONE,
