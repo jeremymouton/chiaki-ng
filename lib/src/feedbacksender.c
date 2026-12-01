@@ -3,6 +3,7 @@
 #include <chiaki/feedbacksender.h>
 #include <chiaki/time.h>
 
+#include <stdlib.h>
 #include <string.h>
 
 #define FEEDBACK_STATE_TIMEOUT_MAX_MS 200 // maximum time to wait between sending 2 packets
@@ -143,10 +144,15 @@ static bool controller_state_equals_for_feedback_state(ChiakiControllerState *a,
 	return true;
 }
 
+static bool stick_moved(int16_t sent, int16_t now)
+{
+	return abs((int)now - (int)sent) > CHIAKI_FEEDBACK_STICK_JITTER;
+}
+
 CHIAKI_EXPORT uint64_t chiaki_feedback_sender_state_wait_ms(const ChiakiControllerState *sent, const ChiakiControllerState *now, uint64_t ms_since_sent)
 {
-	if(sent->left_x != now->left_x || sent->left_y != now->left_y
-		|| sent->right_x != now->right_x || sent->right_y != now->right_y)
+	if(stick_moved(sent->left_x, now->left_x) || stick_moved(sent->left_y, now->left_y)
+		|| stick_moved(sent->right_x, now->right_x) || stick_moved(sent->right_y, now->right_y))
 		return 0;
 	return ms_since_sent < CHIAKI_FEEDBACK_MOTION_INTERVAL_MS ? CHIAKI_FEEDBACK_MOTION_INTERVAL_MS - ms_since_sent : 0;
 }

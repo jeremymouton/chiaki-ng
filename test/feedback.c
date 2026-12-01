@@ -127,12 +127,20 @@ static MunitResult test_state_wait(const MunitParameter params[], void *user)
 	munit_assert_uint64(chiaki_feedback_sender_state_wait_ms(&sent, &now, 3), ==, CHIAKI_FEEDBACK_MOTION_INTERVAL_MS - 3);
 	munit_assert_uint64(chiaki_feedback_sender_state_wait_ms(&sent, &now, CHIAKI_FEEDBACK_MOTION_INTERVAL_MS), ==, 0);
 	munit_assert_uint64(chiaki_feedback_sender_state_wait_ms(&sent, &now, 200), ==, 0);
-	// a stick goes at once, with or without motion
-	now.right_x = 100;
+	// a stick that moved goes at once, with or without motion
+	now.right_x = CHIAKI_FEEDBACK_STICK_JITTER + 1;
 	munit_assert_uint64(chiaki_feedback_sender_state_wait_ms(&sent, &now, 0), ==, 0);
 	now = sent;
-	now.left_y = -1;
+	now.left_y = -CHIAKI_FEEDBACK_STICK_JITTER - 1;
 	munit_assert_uint64(chiaki_feedback_sender_state_wait_ms(&sent, &now, 1), ==, 0);
+	// stick drift waits like motion, and counts from the value last sent
+	now = sent;
+	now.left_x = CHIAKI_FEEDBACK_STICK_JITTER;
+	now.right_y = -40;
+	munit_assert_uint64(chiaki_feedback_sender_state_wait_ms(&sent, &now, 2), ==, CHIAKI_FEEDBACK_MOTION_INTERVAL_MS - 2);
+	sent.left_x = 30000;
+	now.left_x = 30000 - CHIAKI_FEEDBACK_STICK_JITTER - 1;
+	munit_assert_uint64(chiaki_feedback_sender_state_wait_ms(&sent, &now, 2), ==, 0);
 	return MUNIT_OK;
 }
 
@@ -171,7 +179,7 @@ static MunitResult test_sender_motion_rate(const MunitParameter params[], void *
 	start = chiaki_time_now_monotonic_ms();
 	while(chiaki_time_now_monotonic_ms() - start < 200)
 	{
-		state.left_x++;
+		state.left_x += CHIAKI_FEEDBACK_STICK_JITTER + 1;
 		stick_changes++;
 		chiaki_feedback_sender_set_controller_state(&sender, &state);
 		usleep(2000);

@@ -57,10 +57,12 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_set_controller_state(Chiaki
 /**
  * How long a state that differs from the one last sent waits before it goes out.
  *
- * A stick change goes at once. A change in the motion sensors alone waits until
+ * A stick that moved more than CHIAKI_FEEDBACK_STICK_JITTER from the value last sent goes at once.
+ * Anything smaller, and a change in the motion sensors alone, waits until
  * CHIAKI_FEEDBACK_MOTION_INTERVAL_MS have passed since the last state packet: a controller that
  * is held, or a Steam Deck lying on a table, changes its motion values at every sensor report, and
- * the 250 packets a second this made tripled the delayed packets on a 2.4 GHz link.
+ * the 250 packets a second this made tripled the delayed packets on a 2.4 GHz link. An untouched
+ * Steam Deck's sticks also drift by small amounts, which doubled its packets.
  *
  * @param ms_since_sent time since the last state packet
  * @return ms to wait, 0 to send now
@@ -68,6 +70,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_set_controller_state(Chiaki
 CHIAKI_EXPORT uint64_t chiaki_feedback_sender_state_wait_ms(const ChiakiControllerState *sent, const ChiakiControllerState *now, uint64_t ms_since_sent);
 
 #define CHIAKI_FEEDBACK_MOTION_INTERVAL_MS 8
+// 1/128 of a stick axis
+#define CHIAKI_FEEDBACK_STICK_JITTER 256
 
 #ifdef __cplusplus
 }
