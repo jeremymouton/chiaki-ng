@@ -465,6 +465,7 @@ function sectionPane(name) {
             if (hostOffers("profiles")) rows.push(linkRow("profiles", "Profiles", undefined, () => native("profiles")));
             if (hostOffers("config"))
                 rows.push(linkRow("config", "Account, import and export", undefined, () => native("config")));
+            if (state.version) rows.push(el("p", "note", state.version));
         }
     }
     body(...rows);

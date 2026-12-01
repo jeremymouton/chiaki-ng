@@ -18,6 +18,9 @@ def chiakiVersionMinor = grepVersionComponent(rootCMakeListsContent, "CHIAKI_VER
 def chiakiVersionPatch = grepVersionComponent(rootCMakeListsContent, "CHIAKI_VERSION_PATCH")
 def chiakiVersion = "$chiakiVersionMajor.$chiakiVersionMinor.$chiakiVersionPatch"
 println("Determined Chiaki Version: $chiakiVersion")
+// The build number shown in the menu: commits in history and the commit, as on desktop.
+def git = { String... args -> (["git"] + args.toList()).execute(null, rootDir).text.trim() }
+def chiakiBuild = "${git("rev-list", "--count", "HEAD")} (${git("rev-parse", "--short=8", "HEAD")})"
 
 // The Android TV menu is the desktop page in gui/src/tv, packaged unchanged.
 def tvMenuAssets = layout.buildDirectory.dir("generated/tvMenuAssets").get().asFile
@@ -44,6 +47,7 @@ android {
         targetSdk 35
         versionCode 12
         versionName chiakiVersion
+        buildConfigField "String", "CHIAKI_BUILD", "\"$chiakiBuild\""
         manifestPlaceholders.chiakiApplicationLabel = "@string/app_name"
         externalNativeBuild {
             cmake {

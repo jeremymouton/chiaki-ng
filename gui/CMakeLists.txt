@@ -124,7 +124,12 @@ add_executable(chiaki WIN32
 		${RESOURCE_FILES}
 		${SOURCE_FILES}
 )
-target_include_directories(chiaki PRIVATE include)
+target_include_directories(chiaki PRIVATE include ${CMAKE_CURRENT_BINARY_DIR})
+add_custom_target(chiaki-build-info
+	COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_SOURCE_DIR} -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/buildinfo.h
+		-P ${CMAKE_SOURCE_DIR}/cmake/BuildInfo.cmake
+	BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/buildinfo.h)
+add_dependencies(chiaki chiaki-build-info)
 if(TV_VIEW_SOURCE)
     target_compile_definitions(chiaki PRIVATE CHIAKI_HAVE_TV_MENU)
     if(NOT APPLE)

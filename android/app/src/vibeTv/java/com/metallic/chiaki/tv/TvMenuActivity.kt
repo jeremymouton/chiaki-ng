@@ -17,6 +17,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.asFlow
 import androidx.lifecycle.lifecycleScope
+import com.metallic.chiaki.BuildConfig
 import com.metallic.chiaki.common.DiscoveredDisplayHost
 import com.metallic.chiaki.common.DisplayHost
 import com.metallic.chiaki.common.ManualDisplayHost
@@ -183,6 +184,7 @@ class TvMenuActivity: ComponentActivity()
 				.put("Input", "Set up your controller.")
 				.put("General", "Logs for troubleshooting."))
 			.put("oneStreamProfile", true)
+			.put("version", "Chiaki TV ${BuildConfig.VERSION_NAME}, build ${BuildConfig.CHIAKI_BUILD}")
 			.put("help", JSONObject().put("wifiStreamingMode",
 				"Keeps Wi-Fi in its low-latency mode while you play. Android still decides when to search for other networks."))
 		web.evaluateJavascript("window.tvUpdate($state)", null)
