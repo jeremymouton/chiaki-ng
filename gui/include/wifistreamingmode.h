@@ -31,6 +31,7 @@ private:
     bool is_supported = false;
 
 #if defined(Q_OS_LINUX)
+    void releaseStaleLocks();
     void lockActiveNetwork(bool reconnect);
 #elif defined(Q_OS_WIN)
     struct AdapterState

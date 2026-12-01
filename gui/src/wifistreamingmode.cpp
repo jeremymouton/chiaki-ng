@@ -5,6 +5,7 @@
 
 #if defined(Q_OS_LINUX)
 #include <QFutureWatcher>
+#include <QHash>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QtConcurrent>
@@ -35,6 +36,21 @@ std::optional<QString> nmcli(const QStringList &args)
     return QString::fromUtf8(process.readAllStandardOutput()).trimmed();
 }
 
+// Splits a line of nmcli's terse output, where ':' and '\' inside a value carry a backslash.
+QStringList terseFields(const QString &line)
+{
+    QStringList fields(1);
+    for (qsizetype i = 0; i < line.size(); i++) {
+        if (line[i] == '\\' && i + 1 < line.size())
+            fields.last() += line[++i];
+        else if (line[i] == ':')
+            fields.append(QString());
+        else
+            fields.last() += line[i];
+    }
+    return fields;
+}
+
 // Returns the UUID of the profile it locked, or an empty string when there was nothing to lock.
 QString lockActiveProfile(bool reconnect)
 {
@@ -42,7 +58,7 @@ QString lockActiveProfile(bool reconnect)
     if (!active)
         return {};
     for (const auto &line : active->split('\n')) {
-        const auto fields = line.split(':');
+        const auto fields = terseFields(line);
         if (fields.size() != 3 || fields[0] != QLatin1String("802-11-wireless"))
             continue;
         const auto &uuid = fields[1];
@@ -52,10 +68,11 @@ QString lockActiveProfile(bool reconnect)
         const auto access_points = nmcli({"-t", "-f", "IN-USE,BSSID", "device", "wifi", "list", "ifname", fields[2], "--rescan", "no"});
         if (!access_points)
             return {};
-        for (const auto &ap : access_points->split('\n')) {
-            if (!ap.startsWith(QLatin1String("*:")))
+        for (const auto &row : access_points->split('\n')) {
+            const auto ap = terseFields(row);
+            if (ap.size() != 2 || ap[0] != QLatin1String("*"))
                 continue;
-            const auto bssid = ap.mid(2).replace(QLatin1String("\\:"), QLatin1String(":"));
+            const auto &bssid = ap[1];
             if (!nmcli({"connection", "modify", uuid, "802-11-wireless.bssid", bssid}))
                 return {};
             qCInfo(chiakiGui) << "Wi-Fi streaming mode locked the network to" << bssid;
@@ -75,6 +92,47 @@ void unlockProfiles(const QStringList &uuids)
             qCInfo(chiakiGui) << "Wi-Fi streaming mode unlocked a network";
 }
 
+// Returns the recorded profiles the app no longer holds a lock on: deleted ones (Steam's Wi-Fi menu
+// replaces a profile when the network is picked again), unlocked ones, and ones whose router is gone
+// while the network is in range. Those would never connect again, so they are unlocked here.
+QStringList releaseStaleProfiles(const QStringList &uuids)
+{
+    const auto profiles = nmcli({"-g", "UUID", "connection", "show"});
+    const auto visible = nmcli({"-t", "-f", "SSID,BSSID", "device", "wifi", "list", "--rescan", "no"});
+    if (!profiles || !visible)
+        return {};
+    const auto existing = profiles->split('\n');
+    QMultiHash<QString, QString> access_points;
+    for (const auto &line : visible->split('\n')) {
+        const auto ap = terseFields(line);
+        if (ap.size() == 2)
+            access_points.insert(ap[0], ap[1].toUpper());
+    }
+    QStringList released;
+    for (const auto &uuid : uuids) {
+        if (!existing.contains(uuid)) {
+            released << uuid;
+            continue;
+        }
+        const auto ssid = nmcli({"-g", "802-11-wireless.ssid", "connection", "show", uuid});
+        const auto bssid = nmcli({"-g", "802-11-wireless.bssid", "connection", "show", uuid});
+        if (!ssid || !bssid)
+            continue;
+        if (bssid->isEmpty()) {
+            released << uuid;
+            continue;
+        }
+        const auto network = terseFields(*ssid).first();
+        if (!access_points.contains(network) || access_points.contains(network, terseFields(*bssid).first().toUpper()))
+            continue;
+        if (nmcli({"connection", "modify", uuid, "802-11-wireless.bssid", ""})) {
+            qCInfo(chiakiGui) << "Wi-Fi streaming mode unlocked a network whose router has changed";
+            released << uuid;
+        }
+    }
+    return released;
+}
+
 }
 
 WifiStreamingMode::WifiStreamingMode(Settings *settings, QObject *parent)
@@ -85,6 +143,8 @@ WifiStreamingMode::WifiStreamingMode(Settings *settings, QObject *parent)
         return;
     const auto types = nmcli({"-t", "-f", "TYPE", "device"});
     is_supported = types && types->split('\n').contains(QLatin1String("wifi"));
+    if (is_supported && !settings->GetWifiLockedProfiles().isEmpty())
+        releaseStaleLocks();
 }
 
 WifiStreamingMode::~WifiStreamingMode() = default;
@@ -116,6 +176,19 @@ void WifiStreamingMode::streamStarted()
 }
 
 void WifiStreamingMode::streamEnded() {}
+
+void WifiStreamingMode::releaseStaleLocks()
+{
+    auto *watcher = new QFutureWatcher<QStringList>(this);
+    connect(watcher, &QFutureWatcher<QStringList>::finished, this, [this, watcher] {
+        watcher->deleteLater();
+        auto uuids = settings->GetWifiLockedProfiles();
+        for (const auto &uuid : watcher->result())
+            uuids.removeAll(uuid);
+        settings->SetWifiLockedProfiles(uuids);
+    });
+    watcher->setFuture(QtConcurrent::run(releaseStaleProfiles, settings->GetWifiLockedProfiles()));
+}
 
 void WifiStreamingMode::lockActiveNetwork(bool reconnect)
 {
