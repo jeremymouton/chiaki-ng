@@ -397,7 +397,11 @@ vec3 pixelMotion(sampler2D field, vec2 cell, vec2 uv, float t, float direction)
 const char* synthesizeBody = R"(
     ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
     ivec2 osize = imageSize(OUT);
-    if (hold != 0u || gid.x >= osize.x || gid.y >= osize.y) return;
+    if (gid.x >= osize.x || gid.y >= osize.y) return;
+    if (hold != 0u) {
+        imageStore(OUT, gid, phaseT < 0.5 ? texelFetch(PA, gid, 0) : texelFetch(PB, gid, 0));
+        return;
+    }
     vec2 uv = (vec2(gid) + 0.5) / vec2(osize);
     vec2 gridSize = vec2(textureSize(FWD, 0)) * 4.0;
     vec2 gridUV = uv * lsize / gridSize;
@@ -1221,20 +1225,32 @@ std::vector<VideoFrameRef> VulkanFrames::interpolate(const VideoFrameRef& previo
         }
     }
 
+    std::vector<VideoFrameRef> result;
+    // A held pair's in-between frames show the nearer source frame, so on the GPU the decision
+    // stays there and the frames go out at once. Reading it back waited for all the renderer's
+    // queued work: 5-10 ms a pair on a Steam Deck drawing 90 frames a second.
+    if (onGpu) {
+        for (int k = 1; k < multiplier; ++k) {
+            auto frame = d->gpuFrame(current.get(), layout, k - 1);
+            if (!frame)
+                return {};
+            result.push_back(std::move(frame));
+        }
+        return result;
+    }
     float decision[4] {};
     if (!pl_buf_read(d->gpu, d->decision, 0, decision, sizeof(decision)))
         return {};
     uint32_t holdFlag;
     std::memcpy(&holdFlag, decision, sizeof(holdFlag));
     const bool hold = local ? holdFlag != 0 : decision[0] == 0 && decision[1] == 0 && decision[2] == 0;
-    std::vector<VideoFrameRef> result;
     for (int k = 1; k < multiplier; ++k) {
         // Returning the original references lets the scheduler keep native cadence on a hold.
         if (hold) {
             result.push_back(2 * k < multiplier ? previous : current);
             continue;
         }
-        auto frame = onGpu ? d->gpuFrame(current.get(), layout, k - 1) : d->download(current.get(), layout, k - 1);
+        auto frame = d->download(current.get(), layout, k - 1);
         if (!frame)
             return {};
         result.push_back(std::move(frame));
