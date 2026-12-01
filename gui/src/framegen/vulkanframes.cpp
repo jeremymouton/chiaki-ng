@@ -742,7 +742,7 @@ struct VulkanFrames::Impl {
         bool unavailable = false;
         int runs = 0, width = 0, height = 0;
         double frameSeconds = 0;
-        std::array<int, 9> overruns {};
+        std::array<int, 9> overruns {}, fallbacks {};
         std::array<std::chrono::steady_clock::time_point, 9> retryAfter {};
     };
     std::array<Model, 2> models { Model { "rife-v4.15", "RIFE 4.15" }, Model { "rife-v4.3", "RIFE 4.3" } };
@@ -1116,9 +1116,12 @@ std::vector<VideoFrameRef> VulkanFrames::Impl::rife(const VideoFrameRef& previou
         overruns = frameBudget > 0 && perFrame > frameBudget ? overruns + 1 : 0;
         if (overruns >= 3 || (frameBudget > 0 && perFrame > 1.25 * frameBudget)) {
             overruns = 0;
-            model.retryAfter[multiplier] = steady_clock::now() + seconds(30);
+            // Each retry of a model that keeps missing costs a few late pairs, so retries thin
+            // out (30 s, 1, 2, 4, then every 8 minutes) instead of coming every half minute.
+            const int fallbacks = std::min(model.fallbacks[multiplier]++, 4);
+            model.retryAfter[multiplier] = steady_clock::now() + seconds(30 << fallbacks);
             qWarning() << model.name << "needs" << perFrame * 1000 << "ms per frame at" << multiplier
-                       << "times source cadence; switching to a faster interpolator";
+                       << "times source cadence; switching to a faster interpolator for" << (30 << fallbacks) << "s";
         }
         return frames;
     }
