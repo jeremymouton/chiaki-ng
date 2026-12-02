@@ -154,11 +154,13 @@ void FrameScheduler::adaptLookahead(qint64 sinceArrivalUs)
     const bool settled = std::abs(lookaheadUs - loggedLookaheadUs) >= 2000 && lookaheadUs == target;
     if (settled || now - loggedAtUs >= 60000000) {
         qInfo("Frame generation look-ahead %.1f ms: generated frames needed up to %.1f ms (interpolation %.1f ms), "
-              "source frames came up to %.1f ms late, %d over 20 ms, waited up to %.1f ms for this thread, %d frames missed their slot",
+              "source frames came up to %.1f ms late, %d over 20 ms, waited up to %.1f ms for this thread, %d frames missed their slot, "
+              "decoding took up to %.1f ms, %s",
             lookaheadUs / 1000.0, longestGeneratedUs / 1000.0, jobUs / 1000.0, latestArrivalUs / 1000.0, lateArrivals,
-            longestHandoffUs / 1000.0, missedSlots);
+            longestHandoffUs / 1000.0, missedSlots, longestDecodeUs / 1000.0,
+            interpolatorName ? interpolatorName : frameGenerationMethodName(method));
         loggedAtUs = now;
-        latestArrivalUs = longestGeneratedUs = longestHandoffUs = 0;
+        latestArrivalUs = longestGeneratedUs = longestHandoffUs = longestDecodeUs = 0;
         lateArrivals = missedSlots = 0;
     }
     if (settled) {
@@ -289,6 +291,8 @@ void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
     lateArrivals += now - originUs - offset > 20000;
     if (delivery > 0)
         longestHandoffUs = std::max(longestHandoffUs, qint64(chiaki_time_now_monotonic_us()) - delivery);
+    if (delivery > 0 && frame.received_us)
+        longestDecodeUs = std::max(longestDecodeUs, delivery - qint64(frame.received_us));
     adaptLookahead(sinceArrivalUs);
     const qint64 due = originUs + offset + lookaheadUs;
     holdUs = std::max<qint64>(0, due - now);

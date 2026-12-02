@@ -26,6 +26,7 @@ struct chiaki_ffmpeg_frame_t
 	double pts;
 	double duration;
 	bool recovered;
+	uint64_t received_us; // monotonic time the newest sample had arrived when this frame came out
 };
 
 struct chiaki_ffmpeg_decoder_t
