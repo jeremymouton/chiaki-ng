@@ -6,9 +6,9 @@ constant int tile = 16;
 constant int fineTile = 4;
 
 float3 searchMotion(texture2d<float, access::sample> reference, texture2d<float, access::sample> other,
-                    float2 center, float2 size, float lumaScale, int firstStep)
+                    float2 center, float2 size, float lumaScale, int firstStep, float2 start)
 {
-    float2 flow = 0;
+    float2 flow = start;
     float residual = 0;
     for (int step = firstStep; step >= 1; step /= 2) {
         float lod = step >= 32 ? 4 : step >= 16 ? 3 : step >= 4 ? 2 : step == 2 ? 1 : 0;
@@ -60,10 +60,10 @@ kernel void estimate(texture2d<float, access::sample> reference [[texture(0)]],
         return;
     float2 size(reference.get_width(), reference.get_height());
     float2 center = (float2(gid) + 0.5f) * tile;
-    float3 motion = searchMotion(reference, other, center, size, lumaScale, 8);
+    float3 motion = searchMotion(reference, other, center, size, lumaScale, 8, 0);
     // Recheck fast or poorly matched blocks against a wider, independently seeded search.
     if (motion.z > 0.035f || max(abs(motion.x), abs(motion.y)) >= 14) {
-        float3 wider = searchMotion(reference, other, center, size, lumaScale, 32);
+        float3 wider = searchMotion(reference, other, center, size, lumaScale, 32, 0);
         if (wider.z < motion.z) {
             float localError = matchError(reference, other, center, size, motion.xy, lumaScale);
             float wideError = matchError(reference, other, center, size, wider.xy, lumaScale);
@@ -72,6 +72,35 @@ kernel void estimate(texture2d<float, access::sample> reference [[texture(0)]],
         }
     }
     field.write(float4(motion, 1), gid);
+}
+
+// A search from rest loses a fast pan. The flow of the pair before, carried one step on, is within
+// a few pixels of this pair's motion, so a short search from there finds the blocks that one missed.
+// `direction` is 1 from the earlier frame to the later one and -1 back.
+kernel void followFlow(texture2d<float, access::sample> reference [[texture(0)]],
+                       texture2d<float, access::sample> other [[texture(1)]],
+                       texture2d<float, access::read> field [[texture(2)]],
+                       texture2d<float, access::write> out [[texture(3)]],
+                       texture2d<float, access::sample> flow [[texture(4)]], constant float &lumaScale [[buffer(0)]],
+                       constant float &direction [[buffer(1)]], uint2 gid [[thread_position_in_grid]])
+{
+    if (gid.x >= out.get_width() || gid.y >= out.get_height())
+        return;
+    float2 size(reference.get_width(), reference.get_height());
+    float2 center = (float2(gid) + 0.5f) * tile;
+    float3 motion = field.read(gid).xyz;
+    // The flow is in pixels of its own field, on the pixels of the frame before the earlier one.
+    float2 scale = 1.0f / float2(flow.get_width(), flow.get_height());
+    float steps = direction > 0 ? 1 : 2;
+    float2 v = flow.sample(linearSampler, center / size).xy * scale;
+    for (int i = 0; i < 2; ++i)
+        v = flow.sample(linearSampler, center / size - v * steps).xy * scale;
+    float3 followed = searchMotion(reference, other, center, size, lumaScale, 4, direction * v * size);
+    if (followed.z < motion.z
+        && matchError(reference, other, center, size, followed.xy, lumaScale) + 0.004f
+            < matchError(reference, other, center, size, motion.xy, lumaScale))
+        motion = followed;
+    out.write(float4(motion, 1), gid);
 }
 
 constexpr sampler nearestSampler(coord::normalized, address::clamp_to_edge, filter::nearest);
@@ -571,9 +600,9 @@ kernel void cameraMotion(texture2d<float, access::sample> a [[texture(0)]],
     sampleShots(shots, lane, a, b, scale);
     float3 flow = 0;
     if (!blend) {
-        flow = searchMotion(a, b, uv * size, size, scale, 8);
+        flow = searchMotion(a, b, uv * size, size, scale, 8, 0);
         if (flow.z > 0.035f || max(abs(flow.x), abs(flow.y)) >= 14) {
-            float3 wide = searchMotion(a, b, uv * size, size, scale, 32);
+            float3 wide = searchMotion(a, b, uv * size, size, scale, 32, 0);
             if (wide.z + 0.004f < flow.z)
                 flow = wide;
         }

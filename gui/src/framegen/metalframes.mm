@@ -85,7 +85,7 @@ struct MetalFrames::Impl {
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
     id<MTLComputePipelineState> estimate = nil, propagate = nil, assess = nil, refine = nil, synthesize = nil;
-    id<MTLComputePipelineState> camera = nil, wholeFrame = nil, flowSynthesize = nil, assessFlow = nil;
+    id<MTLComputePipelineState> camera = nil, wholeFrame = nil, flowSynthesize = nil, assessFlow = nil, followFlow = nil;
     bool attempted = false;
     // Vision runs on its own queue so it adds no delay: each pair uses the flow of the pair
     // before, and the block vectors take over wherever that no longer fits.
@@ -114,7 +114,7 @@ struct MetalFrames::Impl {
     // The command buffer completes before interpolate() returns, so working textures can be
     // reused by the next pair of the same size.
     Textures inputs[2] {};
-    std::array<id<MTLTexture>, 6> fields {};
+    std::array<id<MTLTexture>, 8> fields {};
 
     id<MTLTexture> reuse(id<MTLTexture> __strong& slot, MTLTextureDescriptor* desc)
     {
@@ -150,6 +150,7 @@ struct MetalFrames::Impl {
             wholeFrame = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"synthesizeWholeFrame"] error:&error];
             flowSynthesize = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"synthesizeFlow"] error:&error];
             assessFlow = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"assessFlow"] error:&error];
+            followFlow = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"followFlow"] error:&error];
             queue = [device newCommandQueue];
         }
         if (error)
@@ -182,7 +183,8 @@ struct MetalFrames::Impl {
         return true;
     }
     bool motionFields(id<MTLCommandBuffer> cmd, const Layout &layout, int width, int height,
-                      const Textures &a, const Textures &b, std::array<id<MTLTexture>, 2> &motion)
+                      const Textures &a, const Textures &b, id<MTLTexture> lastFlow,
+                      std::array<id<MTLTexture>, 2> &motion)
     {
         int cols = (width + 15) / 16, rows = (height + 15) / 16;
         auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
@@ -201,6 +203,21 @@ struct MetalFrames::Impl {
             [enc setTexture:motion[n] atIndex:2];
             [enc setBytes:&layout.lumaScale length:sizeof(float) atIndex:0];
             run(enc, estimate, cols, rows);
+            if (lastFlow && followFlow) {
+                auto followed = reuse(fields[6 + n], desc);
+                if (!followed) return false;
+                const float direction = n ? -1 : 1;
+                enc = [cmd computeCommandEncoder];
+                [enc setTexture:n ? b[0] : a[0] atIndex:0];
+                [enc setTexture:n ? a[0] : b[0] atIndex:1];
+                [enc setTexture:motion[n] atIndex:2];
+                [enc setTexture:followed atIndex:3];
+                [enc setTexture:lastFlow atIndex:4];
+                [enc setBytes:&layout.lumaScale length:sizeof(float) atIndex:0];
+                [enc setBytes:&direction length:sizeof(float) atIndex:1];
+                run(enc, followFlow, cols, rows);
+                motion[n] = followed;
+            }
             auto coherent = reuse(fields[2 + n], desc);
             if (!coherent) return false;
             enc = [cmd computeCommandEncoder];
@@ -429,7 +446,7 @@ std::vector<VideoFrameRef> MetalFrames::interpolate(
         const bool vision = local && d->takeFlow(previous);
         interpolatorName = vision ? "Vision flow" : local ? "block matching" : nullptr;
         if (local) {
-            if (!d->motionFields(cmd, layout, current->width, current->height, a, b, motion))
+            if (!d->motionFields(cmd, layout, current->width, current->height, a, b, vision ? d->flow : nil, motion))
                 return {};
             holdLocal = [d->device newBufferWithLength:sizeof(uint32_t) options:MTLResourceStorageModeShared];
             if (!holdLocal) return {};
