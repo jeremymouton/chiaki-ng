@@ -41,7 +41,8 @@ fun hostsJson(hosts: List<DisplayHost>) = JSONArray(hosts.map { host ->
 		})
 })
 
-fun settingValues(preferences: Preferences): JSONObject
+/** [hdr]: the screen is HDR10. Without it a saved HDR choice streams, and so reads, as H.265. */
+fun settingValues(preferences: Preferences, hdr: Boolean): JSONObject
 {
 	val values = JSONObject()
 		.put("swapCrossMoon", preferences.swapCrossMoon)
@@ -55,7 +56,7 @@ fun settingValues(preferences: Preferences): JSONObject
 	val resolution = Preferences.resolutionAll.indexOf(preferences.resolution) + 1
 	val fps = preferences.fps.value.toInt()
 	val bitrate = preferences.bitrate ?: 0
-	val codec = Preferences.codecAll.indexOf(preferences.codec)
+	val codec = (if(hdr) preferences.codec else minOf(preferences.codec, Preferences.Codec.CODEC_H265)).ordinal
 	for(profile in streamProfiles)
 	{
 		values.put("resolution$profile", resolution)

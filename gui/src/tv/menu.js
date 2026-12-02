@@ -140,9 +140,9 @@ const sampling = () => state?.screen === "home" && pages.some((p) => p.kind === 
 const currentSection = () => (live() ? liveSection : section);
 const sectionTitle = (name) => (name === "Input" ? "Controls" : name);
 
-// Android lists the native pages it offers, describes the settings groups it fills differently
-// and sets oneStreamProfile, because one stream setting there covers every console and
-// connection; the desktop does none of these.
+// Android lists the native pages it offers, describes the settings groups it fills differently,
+// sets oneStreamProfile, because one stream setting there covers every console and connection,
+// and says whether its screen is HDR; the desktop does none of these.
 function hostOffers(nativePage) {
     return !state.nativePages || state.nativePages.includes(nativePage);
 }
@@ -207,7 +207,7 @@ function options(key) {
                 .map((v) => ({ label: v, value: v })),
         ];
     return (rule.options || []).filter(
-        (o) => !(key.startsWith("codec") && state.values.rendererBackend === 1 && o.value === 2),
+        (o) => !(key.startsWith("codec") && o.value === 2 && (state.values.rendererBackend === 1 || state.hdr === false)),
     );
 }
 function stepDigits(key) {

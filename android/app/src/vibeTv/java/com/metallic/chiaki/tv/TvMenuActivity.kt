@@ -25,6 +25,7 @@ import com.metallic.chiaki.common.ManualHost
 import com.metallic.chiaki.common.Preferences
 import com.metallic.chiaki.common.PsnAccount
 import com.metallic.chiaki.common.PsnSignInRequired
+import com.metallic.chiaki.common.ext.screenIsHdr10
 import com.metallic.chiaki.common.ext.viewModelFactory
 import com.metallic.chiaki.common.getDatabase
 import com.metallic.chiaki.lib.ConnectInfo
@@ -172,11 +173,17 @@ class TvMenuActivity: ComponentActivity()
 		if(!ready)
 			return
 		val form = form
+		val hdr = screenIsHdr10
+		val help = JSONObject().put("wifiStreamingMode",
+			"Keeps Wi-Fi in its low-latency mode while you play. Android still decides when to search for other networks.")
+		if(hdr && preferences.codec == Preferences.Codec.CODEC_H265_HDR)
+			help.put("fsrSharpening", "Does not apply to H.265 HDR streams.")
 		val state = JSONObject()
 			.put("screen", if(form != null) "form" else "home")
 			.put("form", form ?: JSONObject())
 			.put("hosts", hostsJson(hosts))
-			.put("values", settingValues(preferences))
+			.put("values", settingValues(preferences, hdr))
+			.put("hdr", hdr)
 			.put("devices", JSONObject())
 			.put("discovery", viewModel.discoveryManager.active)
 			.put("nativePages", JSONArray(listOf("add")))
@@ -185,8 +192,7 @@ class TvMenuActivity: ComponentActivity()
 				.put("General", "Logs for troubleshooting."))
 			.put("oneStreamProfile", true)
 			.put("version", "Chiaki TV ${BuildConfig.VERSION_NAME}, build ${BuildConfig.CHIAKI_BUILD}")
-			.put("help", JSONObject().put("wifiStreamingMode",
-				"Keeps Wi-Fi in its low-latency mode while you play. Android still decides when to search for other networks."))
+			.put("help", help)
 		web.evaluateJavascript("window.tvUpdate($state)", null)
 	}
 

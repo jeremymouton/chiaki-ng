@@ -25,6 +25,8 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.*
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.metallic.chiaki.R
+import com.metallic.chiaki.common.ext.screen
+import com.metallic.chiaki.common.ext.screenIsHdr10
 import com.metallic.chiaki.common.ext.viewModelFactory
 import com.metallic.chiaki.databinding.ActivityStreamBinding
 import com.metallic.chiaki.common.Preferences
@@ -38,6 +40,7 @@ import com.metallic.chiaki.touchcontrols.TouchpadOnlyFragment
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlin.math.abs
 
 private sealed class DialogContents
 private object StreamQuitDialog: DialogContents()
@@ -51,6 +54,7 @@ class StreamActivity : AppCompatActivity()
 	{
 		const val EXTRA_CONNECT_INFO = "connect_info"
 		private const val HIDE_UI_TIMEOUT_MS = 2000L
+		private const val STREAM_REFRESH_RATE = 60000f / 1001f
 	}
 
 	private lateinit var viewModel: StreamViewModel
@@ -71,8 +75,15 @@ class StreamActivity : AppCompatActivity()
 			return
 		}
 
+		// An HDR choice saved on another TV, or while this one was off, streams as plain H.265 here.
+		val profile = connectInfo.videoProfile
+		val shown = if(profile.codec == Codec.CODEC_H265_HDR && !screenIsHdr10)
+			connectInfo.copy(videoProfile = profile.copy(codec = Codec.CODEC_H265))
+		else
+			connectInfo
+
 		viewModel = ViewModelProvider(this, viewModelFactory {
-			StreamViewModel(application, connectInfo)
+			StreamViewModel(application, shown)
 		})[StreamViewModel::class.java]
 
 		viewModel.input.observe(this)
@@ -88,6 +99,8 @@ class StreamActivity : AppCompatActivity()
 			binding.surfaceView.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_JOYSTICK)
 			binding.surfaceView.requestFocus()
 		}
+
+		matchRefreshRate()
 
 		WindowCompat.setDecorFitsSystemWindows(window, false)
 		insetsController = WindowCompat.getInsetsController(window, window.decorView)
@@ -144,6 +157,20 @@ class StreamActivity : AppCompatActivity()
 			else
 				finish()
 		}
+	}
+
+	// The PS5 sends 59.94 frames a second, or half that. On a 60.00 Hz mode a frame lands on the
+	// wrong refresh every 17 s.
+	private fun matchRefreshRate()
+	{
+		val display = screen ?: return
+		val current = display.mode
+		val mode = display.supportedModes
+			.filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+			.minByOrNull { abs(it.refreshRate - STREAM_REFRESH_RATE) } ?: return
+		if(abs(mode.refreshRate - STREAM_REFRESH_RATE) > 0.01f)
+			return
+		window.attributes = window.attributes.apply { preferredDisplayModeId = mode.modeId }
 	}
 
 	private fun showLeaveDialog()

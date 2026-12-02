@@ -121,6 +121,14 @@ void android_chiaki_video_decoder_set_surface(AndroidChiakiVideoDecoder *decoder
 	AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_HEIGHT, decoder->target_height);
 	// AMEDIAFORMAT_KEY_LOW_LATENCY, declared from API 30; older systems ignore the key.
 	AMediaFormat_setInt32(format, "low-latency", 1);
+	if(decoder->target_codec == CHIAKI_CODEC_H265_HDR)
+	{
+		// MediaFormat's COLOR_STANDARD_BT2020, COLOR_TRANSFER_ST2084 and COLOR_RANGE_LIMITED,
+		// for a decoder that does not take them from the stream.
+		AMediaFormat_setInt32(format, "color-standard", 6);
+		AMediaFormat_setInt32(format, "color-transfer", 6);
+		AMediaFormat_setInt32(format, "color-range", 2);
+	}
 
 	media_status_t r = AMediaCodec_configure(decoder->codec, format, decoder->window, NULL, 0);
 	if(r != AMEDIA_OK)
@@ -297,6 +305,12 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user)
 				CHIAKI_LOGI(decoder->log, "AMediaCodec reported EOS");
 				break;
 			}
+		}
+		else if(status == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED)
+		{
+			AMediaFormat *format = AMediaCodec_getOutputFormat(decoder->codec);
+			CHIAKI_LOGI(decoder->log, "Video decoder output: %s", AMediaFormat_toString(format));
+			AMediaFormat_delete(format);
 		}
 		else
 		{
