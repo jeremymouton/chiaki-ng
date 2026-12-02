@@ -16,9 +16,10 @@ public:
         const VideoFrameRef& previous, const VideoFrameRef& current, int multiplier,
         FrameGenerationMethod method = FrameGenerationMethod::Motion, double frameBudget = 0,
         const GeneratedFrameReady& ready = {});
-    const char* interpolator() const { return nullptr; }
+    const char* interpolator() const { return interpolatorName; }
 
 private:
     struct Impl;
+    const char* interpolatorName = nullptr;
     std::unique_ptr<Impl> d;
 };

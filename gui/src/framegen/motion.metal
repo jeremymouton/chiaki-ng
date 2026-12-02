@@ -243,6 +243,19 @@ bool newShot(threadgroup Shots& shots)
     return difference >= 1024 * 9 / 255.0f && float(moved) >= 0.28f * 1024;
 }
 
+// Most of 256 sampled points have no motion that explains them, or the shot changed.
+bool untracked(threadgroup uint* rejected, threadgroup float* changes, threadgroup Shots& shots)
+{
+    uint total = 0;
+    float totalChange = 0;
+    for (uint i = 0; i < 64; ++i) {
+        total += rejected[i];
+        totalChange += changes[i];
+    }
+    // A textured moving subject can legitimately disagree over part of the screen.
+    return (total >= 210 && totalChange / 256 > 0.035f) || newShot(shots);
+}
+
 kernel void assessMotion(texture2d<float, access::sample> a [[texture(0)]],
                          texture2d<float, access::sample> b [[texture(1)]],
                          texture2d<float, access::sample> forward [[texture(2)]],
@@ -275,16 +288,54 @@ kernel void assessMotion(texture2d<float, access::sample> a [[texture(0)]],
     rejected[lane] = count;
     changes[lane] = change;
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    if (lane == 0) {
-        uint total = 0;
-        float totalChange = 0;
-        for (uint i = 0; i < 64; ++i) {
-            total += rejected[i];
-            totalChange += changes[i];
-        }
-        // A textured moving subject can legitimately disagree over part of the screen.
-        hold = (total >= 210 && totalChange / 256 > 0.035f) || newShot(shots);
+    if (lane == 0)
+        hold = untracked(rejected, changes, shots);
+}
+
+// Largest luma difference over a short row of samples carried along `mapped - p`: on noise, a
+// wrong vector matches one sample by chance but not a patch.
+float rowResidual(texture2d<float, access::sample> a, texture2d<float, access::sample> b, float2 p, float2 mapped,
+                  float2 size, float scale)
+{
+    float residual = 0;
+    for (int k = -1; k <= 1; ++k) {
+        float2 o = float2(4 * k, 0);
+        residual = max(residual, abs(a.sample(linearSampler, (p + o) / size, level(1)).r
+                                     - b.sample(linearSampler, (mapped + o) / size, level(1)).r) * scale);
     }
+    return residual;
+}
+
+// Vision's flow judged on the same terms. A pair is held only when neither motion source tracks it.
+kernel void assessFlow(texture2d<float, access::sample> a [[texture(0)]],
+                       texture2d<float, access::sample> b [[texture(1)]],
+                       texture2d<float, access::sample> flow [[texture(2)]],
+                       device uint &hold [[buffer(0)]], constant float &scale [[buffer(1)]],
+                       uint lane [[thread_index_in_threadgroup]])
+{
+    threadgroup uint rejected[64];
+    threadgroup float changes[64];
+    threadgroup Shots shots;
+    clearShots(shots, lane);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    sampleShots(shots, lane, a, b, scale);
+    float2 size(a.get_width(), a.get_height());
+    float2 flowScale = size / float2(flow.get_width(), flow.get_height());
+    uint count = 0;
+    float change = 0;
+    for (uint i = lane; i < 256; i += 64) {
+        float2 p = (float2(i % 16, i / 16) + 0.5f) * size / 16;
+        // The flow is the pair before's, on the pixels of the frame before A.
+        float2 back = flow.sample(linearSampler, p / size).xy * flowScale;
+        float2 mapped = p + flow.sample(linearSampler, (p - back) / size).xy * flowScale;
+        change += min(abs(a.sample(linearSampler, p / size, level(1)).r - b.sample(linearSampler, p / size, level(1)).r) * scale, 0.15f);
+        count += any(mapped < 0) || any(mapped >= size) || rowResidual(a, b, p, mapped, size, scale) > 0.07f;
+    }
+    rejected[lane] = count;
+    changes[lane] = change;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (lane == 0)
+        hold = hold && untracked(rejected, changes, shots);
 }
 
 float4 samplePicture(texture2d<float, access::sample> picture, float2 uv, float2 lumaSize)
@@ -419,6 +470,69 @@ kernel void synthesize(texture2d<float, access::sample> a [[texture(0)]],
             color = mix(ca, cb, smoothstep(-0.25f, 0.25f, balance));
         }
     }
+    if (phase.quantum > 0)
+        color = round(color / phase.quantum) * phase.quantum;
+    out.write(color, gid);
+}
+
+// Mean luma difference of a 3x3 patch carried from A and B along motion v (in uv units).
+float alignmentError(texture2d<float, access::sample> lumaA, texture2d<float, access::sample> lumaB, float2 uv,
+                     float2 v, float t, float2 lumaSize)
+{
+    float sum = 0;
+    for (int j = -1; j <= 1; ++j)
+        for (int i = -1; i <= 1; ++i) {
+            float2 p = uv + float2(i, j) * 2 / lumaSize;
+            sum += abs(lumaA.sample(linearSampler, p - v * t, level(0)).r - lumaB.sample(linearSampler, p + v * (1 - t), level(0)).r);
+        }
+    return sum / 9;
+}
+
+// Local motion from Vision's dense flow. Repeating patterns can fool it where the block
+// vectors are right, so each pixel takes the block vector when it aligns the frames clearly better.
+kernel void synthesizeFlow(texture2d<float, access::sample> a [[texture(0)]],
+                           texture2d<float, access::sample> b [[texture(1)]],
+                           texture2d<float, access::sample> blocks [[texture(2)]],
+                           texture2d<float, access::write> out [[texture(4)]], texture2d<float, access::sample> lumaA [[texture(5)]],
+                           texture2d<float, access::sample> lumaB [[texture(6)]], texture2d<float, access::sample> flow [[texture(7)]],
+                           constant Phase &phase [[buffer(0)]], constant float2 &lumaSize [[buffer(1)]],
+                           constant uint &hold [[buffer(2)]], uint2 gid [[thread_position_in_grid]])
+{
+    if (hold || gid.x >= out.get_width() || gid.y >= out.get_height())
+        return;
+    float2 uv = (float2(gid) + 0.5f) / float2(out.get_width(), out.get_height());
+    // Smooth flow bleeds into still pixels beside a moving object; keep those (a HUD, text) exact.
+    bool still = all(a.sample(nearestSampler, uv) == b.sample(nearestSampler, uv));
+    for (int j = -1; still && j <= 1; ++j)
+        for (int i = -1; still && i <= 1; ++i) {
+            float2 p = uv + float2(i, j) / lumaSize;
+            still = lumaA.sample(nearestSampler, p).r == lumaB.sample(nearestSampler, p).r;
+        }
+    if (still) {
+        out.write(a.sample(nearestSampler, uv), gid);
+        return;
+    }
+    float t = phase.t;
+    // The flow is the pair before's, in pixels of the flow field and on the pixels of the frame
+    // before A. Assuming steady motion, find the A pixel whose motion passes through this one at
+    // time t; that motion was the flow one step further back.
+    float2 scale = 1.0f / float2(flow.get_width(), flow.get_height());
+    float2 v = flow.sample(linearSampler, uv).xy * scale;
+    for (int i = 0; i < 2; ++i)
+        v = flow.sample(linearSampler, uv - v * (t + 1)).xy * scale;
+    float2 gridSize = float2(blocks.get_width(), blocks.get_height()) * fineTile;
+    float2 gridUV = uv * lumaSize / gridSize;
+    float2 f0 = blocks.sample(nearestSampler, gridUV).xy;
+    float2 vb = blocks.sample(nearestSampler, gridUV - f0 * t / gridSize).xy / lumaSize;
+    float errFlow = alignmentError(lumaA, lumaB, uv, v, t, lumaSize);
+    float errBlock = alignmentError(lumaA, lumaB, uv, vb, t, lumaSize);
+    // The flow is a pair old: where it parts from the fresh block vector, it must align clearly better.
+    float apart = smoothstep(8.0f, 24.0f, length((v - vb) * lumaSize));
+    float useBlock = smoothstep(mix(1.2f, 0.6f, apart), mix(2.0f, 0.9f, apart),
+                                (errFlow + 0.004f / phase.lumaScale) / (errBlock + 0.004f / phase.lumaScale));
+    float4 viaFlow = mix(samplePicture(a, uv - v * t, lumaSize), samplePicture(b, uv + v * (1 - t), lumaSize), t);
+    float4 viaBlock = mix(samplePicture(a, uv - vb * t, lumaSize), samplePicture(b, uv + vb * (1 - t), lumaSize), t);
+    float4 color = mix(viaFlow, viaBlock, useBlock);
     if (phase.quantum > 0)
         color = round(color / phase.quantum) * phase.quantum;
     out.write(color, gid);

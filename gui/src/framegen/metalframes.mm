@@ -1,11 +1,14 @@
 #include "metalframes.h"
 #import <AppKit/AppKit.h>
+#import <CoreVideo/CoreVideo.h>
 #import <Metal/Metal.h>
+#import <Vision/Vision.h>
 #include <QFile>
 #include <QScreen>
 #include <QDebug>
 #include <array>
 #include <cmath>
+#include <mutex>
 
 namespace {
 struct Plane {
@@ -38,6 +41,38 @@ struct Layout {
 using Textures = std::array<id<MTLTexture>, 3>;
 void releaseMetalBuffer(void* handle, uint8_t*) { CFRelease(handle); }
 
+// Vision's flow is estimated on a luma copy about 480 pixels wide: on an M1 Pro one A-to-B flow
+// takes about 10 ms there, and tracks game motion better than full-size block matching.
+constexpr int flowWidth = 480;
+
+CVPixelBufferRef shrinkLuma(const AVFrame* f)
+{
+    const int factor = std::max(1, f->width / flowWidth), w = f->width / factor, h = f->height / factor;
+    const bool wide = f->format == AV_PIX_FMT_P010LE || f->format == AV_PIX_FMT_YUV420P10LE;
+    // P010 keeps its 10 bits at the top of each word, planar 10-bit at the bottom.
+    const int shift = f->format == AV_PIX_FMT_P010LE ? 8 : f->format == AV_PIX_FMT_YUV420P10LE ? 2 : 0;
+    CVPixelBufferRef out = nullptr;
+    NSDictionary* attributes = @{ (id)kCVPixelBufferIOSurfacePropertiesKey: @{} };
+    if (CVPixelBufferCreate(nullptr, w, h, kCVPixelFormatType_OneComponent8, (__bridge CFDictionaryRef)attributes, &out)
+        != kCVReturnSuccess)
+        return nullptr;
+    CVPixelBufferLockBaseAddress(out, 0);
+    auto* dst = static_cast<uint8_t*>(CVPixelBufferGetBaseAddress(out));
+    const size_t dstride = CVPixelBufferGetBytesPerRow(out);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            unsigned sum = 0;
+            for (int j = 0; j < factor; ++j) {
+                const uint8_t* row = f->data[0] + size_t(y * factor + j) * f->linesize[0];
+                for (int i = 0; i < factor; ++i)
+                    sum += wide ? reinterpret_cast<const uint16_t*>(row)[x * factor + i] >> shift : row[x * factor + i];
+            }
+            dst[y * dstride + x] = uint8_t(std::min(255u, sum / unsigned(factor * factor)));
+        }
+    CVPixelBufferUnlockBaseAddress(out, 0);
+    return out;
+}
+
 void run(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> kernel, int w, int h)
 {
     [encoder setComputePipelineState:kernel];
@@ -50,8 +85,32 @@ struct MetalFrames::Impl {
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
     id<MTLComputePipelineState> estimate = nil, propagate = nil, assess = nil, refine = nil, synthesize = nil;
-    id<MTLComputePipelineState> camera = nil, wholeFrame = nil;
+    id<MTLComputePipelineState> camera = nil, wholeFrame = nil, flowSynthesize = nil, assessFlow = nil;
     bool attempted = false;
+    // Vision runs on its own queue so it adds no delay: each pair uses the flow of the pair
+    // before, and the block vectors take over wherever that no longer fits.
+    dispatch_queue_t visionQueue = dispatch_queue_create("chiaki.vision-flow", DISPATCH_QUEUE_SERIAL);
+    std::mutex visionLock;
+    bool visionBusy = false;
+    // Pairs to go without the flow after one arrived while Vision was still busy: alternating
+    // flow and block-only pairs would flicker.
+    int visionLag = 0;
+    CVPixelBufferRef finishedFlow = nullptr;
+    std::weak_ptr<AVFrame> finishedTo;
+    // Used on visionQueue only. The luma of a pair's current frame is the next pair's previous.
+    VNSequenceRequestHandler* flowHandler = nil;
+    CVPixelBufferRef shrunk = nullptr;
+    std::weak_ptr<AVFrame> shrunkFrame;
+    id<MTLTexture> flow = nil;
+
+    ~Impl()
+    {
+        dispatch_sync(visionQueue, ^{});
+        if (shrunk)
+            CVPixelBufferRelease(shrunk);
+        if (finishedFlow)
+            CVPixelBufferRelease(finishedFlow);
+    }
     // The command buffer completes before interpolate() returns, so working textures can be
     // reused by the next pair of the same size.
     Textures inputs[2] {};
@@ -89,6 +148,8 @@ struct MetalFrames::Impl {
                                                                error:&error];
             camera = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"cameraMotion"] error:&error];
             wholeFrame = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"synthesizeWholeFrame"] error:&error];
+            flowSynthesize = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"synthesizeFlow"] error:&error];
+            assessFlow = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"assessFlow"] error:&error];
             queue = [device newCommandQueue];
         }
         if (error)
@@ -168,6 +229,101 @@ struct MetalFrames::Impl {
             motion[n] = refined;
         }
         return true;
+    }
+
+    // Returns Vision's flow from previous to current, retained, or null.
+    CVPixelBufferRef computeFlow(const VideoFrameRef& previous, const VideoFrameRef& current)
+    {
+        CVPixelBufferRef from = shrunkFrame.lock() == previous ? shrunk : shrinkLuma(previous.get());
+        if (from != shrunk && shrunk)
+            CVPixelBufferRelease(shrunk);
+        shrunk = nullptr;
+        shrunkFrame.reset();
+        CVPixelBufferRef to = shrinkLuma(current.get());
+        if (!from || !to) {
+            if (from) CVPixelBufferRelease(from);
+            if (to) CVPixelBufferRelease(to);
+            return nullptr;
+        }
+        if (!flowHandler)
+            flowHandler = [VNSequenceRequestHandler new];
+        auto* request = [[VNGenerateOpticalFlowRequest alloc] initWithTargetedCVPixelBuffer:to options:@{}];
+        request.computationAccuracy = VNGenerateOpticalFlowRequestComputationAccuracyLow;
+        request.outputPixelFormat = kCVPixelFormatType_TwoComponent16Half;
+        // Revision 2 measured 31-48 ms a frame on an M1 Pro even at 480x270.
+        request.revision = VNGenerateOpticalFlowRequestRevision1;
+        NSError* error = nil;
+        const bool ok = [flowHandler performRequests:@[ request ] onCVPixelBuffer:from error:&error];
+        CVPixelBufferRelease(from);
+        shrunk = to;
+        shrunkFrame = current;
+        auto* result = static_cast<VNPixelBufferObservation*>(request.results.firstObject);
+        if (!ok || !result) {
+            static bool reported = false;
+            if (!reported)
+                qWarning() << "Vision optical flow failed, using block matching:" << QString::fromNSString(error.localizedDescription);
+            reported = true;
+            return nullptr;
+        }
+        return CVPixelBufferRetain(result.pixelBuffer);
+    }
+
+    // Starts Vision on this pair unless the last pair's run is still going.
+    void startFlow(VideoFrameRef previous, VideoFrameRef current)
+    {
+        {
+            std::lock_guard lock(visionLock);
+            if (visionBusy) {
+                visionLag = 8;
+                return;
+            }
+            visionBusy = true;
+            if (visionLag)
+                --visionLag;
+        }
+        dispatch_async(visionQueue, ^{
+            @autoreleasepool {
+                CVPixelBufferRef field = computeFlow(previous, current);
+                std::lock_guard lock(visionLock);
+                if (field) {
+                    if (finishedFlow)
+                        CVPixelBufferRelease(finishedFlow);
+                    finishedFlow = field;
+                    finishedTo = current;
+                }
+                visionBusy = false;
+            }
+        });
+    }
+
+    // Uploads the last finished flow into `flow` when it ends on `previous`.
+    bool takeFlow(const VideoFrameRef& previous)
+    {
+        if (!flowSynthesize || !assessFlow)
+            return false;
+        CVPixelBufferRef field = nullptr;
+        {
+            std::lock_guard lock(visionLock);
+            if (finishedFlow && !visionLag && finishedTo.lock() == previous)
+                field = CVPixelBufferRetain(finishedFlow);
+        }
+        if (!field)
+            return false;
+        CVPixelBufferLockBaseAddress(field, kCVPixelBufferLock_ReadOnly);
+        auto* desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float
+                                                                        width:CVPixelBufferGetWidth(field)
+                                                                       height:CVPixelBufferGetHeight(field)
+                                                                    mipmapped:NO];
+        desc.storageMode = MTLStorageModeShared;
+        desc.usage = MTLTextureUsageShaderRead;
+        if (reuse(flow, desc))
+            [flow replaceRegion:MTLRegionMake2D(0, 0, desc.width, desc.height)
+                    mipmapLevel:0
+                      withBytes:CVPixelBufferGetBaseAddress(field)
+                    bytesPerRow:CVPixelBufferGetBytesPerRow(field)];
+        CVPixelBufferUnlockBaseAddress(field, kCVPixelBufferLock_ReadOnly);
+        CVPixelBufferRelease(field);
+        return flow != nil;
     }
 
     VideoFrameRef output(const AVFrame* source, const Layout& layout, Textures& textures)
@@ -270,6 +426,8 @@ std::vector<VideoFrameRef> MetalFrames::interpolate(
         id<MTLBuffer> cameraMotion = nil;
         id<MTLBuffer> holdLocal = nil;
         const bool local = method == FrameGenerationMethod::Motion;
+        const bool vision = local && d->takeFlow(previous);
+        interpolatorName = vision ? "Vision flow" : local ? "block matching" : nullptr;
         if (local) {
             if (!d->motionFields(cmd, layout, current->width, current->height, a, b, motion))
                 return {};
@@ -296,6 +454,15 @@ std::vector<VideoFrameRef> MetalFrames::interpolate(
             [enc setBytes:&blend length:sizeof(blend) atIndex:2];
             run(enc, d->camera, 8, 8);
         }
+        if (vision) {
+            auto enc = [cmd computeCommandEncoder];
+            [enc setTexture:a[0] atIndex:0];
+            [enc setTexture:b[0] atIndex:1];
+            [enc setTexture:d->flow atIndex:2];
+            [enc setBuffer:holdLocal offset:0 atIndex:0];
+            [enc setBytes:&layout.lumaScale length:sizeof(float) atIndex:1];
+            run(enc, d->assessFlow, 8, 8);
+        }
         float size[] = { float(current->width), float(current->height) };
         for (int k = 1; k < multiplier; ++k) {
             Textures out {};
@@ -312,6 +479,7 @@ std::vector<VideoFrameRef> MetalFrames::interpolate(
                     [enc setTexture:motion[1] atIndex:3];
                     [enc setTexture:a[0] atIndex:5];
                     [enc setTexture:b[0] atIndex:6];
+                    [enc setTexture:d->flow atIndex:7];
                     [enc setBuffer:holdLocal offset:0 atIndex:2];
                 } else {
                     [enc setBuffer:cameraMotion offset:0 atIndex:2];
@@ -319,11 +487,15 @@ std::vector<VideoFrameRef> MetalFrames::interpolate(
                 [enc setTexture:out[i] atIndex:4];
                 [enc setBytes:phase length:sizeof(phase) atIndex:0];
                 [enc setBytes:size length:sizeof(size) atIndex:1];
-                run(enc, local ? d->synthesize : d->wholeFrame, layout.planes[i].width, layout.planes[i].height);
+                run(enc, vision ? d->flowSynthesize : local ? d->synthesize : d->wholeFrame, layout.planes[i].width,
+                    layout.planes[i].height);
             }
             result.push_back(std::move(frame));
         }
         [cmd commit];
+        // Vision starts behind this pair's GPU work and has until the next pair arrives.
+        if (local)
+            d->startFlow(previous, current);
         [cmd waitUntilCompleted];
         if (cmd.status != MTLCommandBufferStatusCompleted) {
             qWarning() << "Metal interpolation failed:" << QString::fromNSString(cmd.error.localizedDescription);
