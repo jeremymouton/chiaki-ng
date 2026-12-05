@@ -107,6 +107,8 @@ set(CHIAKI_RTX_VIDEO_SDK "" CACHE PATH "NVIDIA RTX Video SDK folder for a person
 if(WIN32 AND CHIAKI_RTX_VIDEO_SDK)
 	list(APPEND SOURCE_FILES src/rtxvideo/rtxvideo.cpp)
 endif()
+# Same licence terms for TensorRT for RTX: scripts/windows/tensorrt-sdk.ps1 lays the folder out outside the tree.
+set(CHIAKI_TENSORRT_SDK "" CACHE PATH "TensorRT for RTX folder for a personal Windows build with RIFE on TensorRT")
 
 if(APPLE)
     set(TV_VIEW_SOURCE src/tv/macview.mm)
@@ -163,6 +165,15 @@ if((WIN32 OR APPLE) AND CHIAKI_ENABLE_RIFE)
     target_include_directories(chiaki-rife PRIVATE "${rife_vendor}" "${CMAKE_CURRENT_BINARY_DIR}")
     target_link_libraries(chiaki-rife PRIVATE ncnn Qt::Core FFMPEG::avutil)
     target_compile_definitions(chiaki-rife INTERFACE CHIAKI_RIFE)
+    if(WIN32 AND CHIAKI_TENSORRT_SDK)
+        target_sources(chiaki-rife PRIVATE src/framegen/rifetensorrt.cpp)
+        target_include_directories(chiaki-rife PRIVATE "${CHIAKI_TENSORRT_SDK}/include")
+        target_compile_definitions(chiaki-rife PRIVATE CHIAKI_RIFE_TENSORRT)
+        target_link_libraries(chiaki-rife PRIVATE "${CHIAKI_TENSORRT_SDK}/lib/tensorrt_rtx_1_7.lib"
+            "${CHIAKI_TENSORRT_SDK}/lib/tensorrt_onnxparser_rtx_1_7.lib" "${CHIAKI_TENSORRT_SDK}/lib/cudart.lib" delayimp)
+        target_link_options(chiaki-rife INTERFACE /DELAYLOAD:tensorrt_rtx_1_7.dll /DELAYLOAD:tensorrt_onnxparser_rtx_1_7.dll
+            /DELAYLOAD:cudart64_12.dll)
+    endif()
 endif()
 if(WIN32 AND CHIAKI_ENABLE_RIFE)
     target_link_libraries(chiaki chiaki-rife)
@@ -174,6 +185,18 @@ if(WIN32 AND CHIAKI_ENABLE_RIFE)
         VERBATIM)
     install(DIRECTORY "${rife_vendor}/models/" DESTINATION bin/rife)
     install(FILES ${rife_licenses} DESTINATION bin/rife)
+    if(CHIAKI_TENSORRT_SDK)
+        file(GLOB tensorrt_dlls "${CHIAKI_TENSORRT_SDK}/bin/*.dll")
+        foreach(model rife-v4.15 rife-v4.3)
+            add_custom_command(TARGET chiaki POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CHIAKI_TENSORRT_SDK}/models/${model}/rife.onnx"
+                    "$<TARGET_FILE_DIR:chiaki>/rife/${model}/rife.onnx"
+                VERBATIM)
+        endforeach()
+        add_custom_command(TARGET chiaki POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${tensorrt_dlls} "$<TARGET_FILE_DIR:chiaki>"
+            VERBATIM)
+    endif()
     get_target_property(ncnn_type ncnn TYPE)
     if(ncnn_type STREQUAL "SHARED_LIBRARY")
         add_custom_command(TARGET chiaki POST_BUILD

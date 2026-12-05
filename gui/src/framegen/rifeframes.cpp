@@ -1,5 +1,8 @@
 #include "rifeframes.h"
 #include "rife_ops.h"
+#ifdef CHIAKI_RIFE_TENSORRT
+#include "rifetensorrt.h"
+#endif
 #include "rife_v4_timestep.comp.hex.h"
 
 #include <QCoreApplication>
@@ -348,6 +351,10 @@ struct RifeFrames::Impl {
     std::mutex lock;
     bool profiling = false;
     Timing timing;
+#ifdef CHIAKI_RIFE_TENSORRT
+    // Takes the place of ncnn in builds with the TensorRT SDK, when this PC can run it.
+    std::unique_ptr<RifeTensorRt> tensorRt;
+#endif
 
     ncnn::Option options() const
     {
@@ -465,7 +472,17 @@ std::shared_ptr<RifeFrames> RifeFrames::shared(const std::string& model)
         return existing;
 
     const std::string dir = modelDirectory(model);
-    if (dir.empty() || (!gpu.owners && ncnn::create_gpu_instance() != 0))
+    if (dir.empty())
+        return {};
+#ifdef CHIAKI_RIFE_TENSORRT
+    if (auto tensorRt = RifeTensorRt::load(model, dir)) {
+        std::shared_ptr<RifeFrames> candidate(new RifeFrames);
+        candidate->d->tensorRt = std::move(tensorRt);
+        gpu.shared[model] = candidate;
+        return candidate;
+    }
+#endif
+    if (!gpu.owners && ncnn::create_gpu_instance() != 0)
         return {};
     std::shared_ptr<RifeFrames> candidate(new RifeFrames);
     ++gpu.owners;
@@ -515,6 +532,10 @@ RifeFrames::RifeFrames()
 
 RifeFrames::~RifeFrames()
 {
+#ifdef CHIAKI_RIFE_TENSORRT
+    if (d->tensorRt)
+        return;
+#endif
     auto& gpu = runtime();
     const std::lock_guard guard(gpu.mutex);
     d->cached = {};
@@ -574,8 +595,16 @@ bool RifeFrames::interpolate(const VideoFrameRef& a, const VideoFrameRef& b, int
             out.push_back(2 * k < multiplier ? a : b);
         return true;
     }
-    const int w = a->width, h = a->height, rowBytes = w * (deep(b.get()) ? 2 : 1), perWord = deep(b.get()) ? 2 : 4;
     const auto [kr, kb] = coefficients(b.get());
+#ifdef CHIAKI_RIFE_TENSORRT
+    if (d->tensorRt) {
+        const bool ok = d->tensorRt->interpolate(a, b, multiplier, shiftX, shiftY, kr, kb, out, ready,
+            d->profiling ? &d->timing : nullptr);
+        d->timing.pairs += ok && d->profiling;
+        return ok;
+    }
+#endif
+    const int w = a->width, h = a->height, rowBytes = w * (deep(b.get()) ? 2 : 1), perWord = deep(b.get()) ? 2 : 4;
     auto discardUnsubmitted = qScopeGuard([this] { d->timesteps.clear(); });
     const auto opt = d->options();
     Impl::Uploaded first;
