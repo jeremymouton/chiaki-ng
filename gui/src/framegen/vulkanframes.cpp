@@ -1272,13 +1272,16 @@ std::vector<VideoFrameRef> VulkanFrames::interpolate(const VideoFrameRef& previo
                 synthesis.push_back(sampled("LA0", d->level(0, 0)));
                 synthesis.push_back(sampled("LB0", d->level(1, 0)));
             }
-            static const std::string predictLuma = std::string("#define LA0 PA\n#define LB0 PB\n") + pictureHelpers + motionHelpers + extrapolateHelpers;
-            static const std::string predictChroma = std::string(pictureHelpers) + motionHelpers + extrapolateHelpers;
+            static const std::string predictLuma = lumaPlane + extrapolateHelpers;
+            static const std::string predictChroma = chromaPlane + extrapolateHelpers;
             std::vector<pl_shader_desc> prediction { sampled("PB", d->source[1][i]), sampled("BWD", d->fine[1], false),
                 image("OUT", d->output[k - 1][i]), buffer("HOLD", d->decision, &holdLayout) };
-            prediction.push_back(i ? sampled("LA0", d->level(0, 0)) : sampled("PA", d->source[0][0]));
-            if (i)
+            if (i) {
+                prediction.push_back(sampled("LA0", d->level(0, 0)));
                 prediction.push_back(sampled("LB0", d->level(1, 0)));
+            } else {
+                prediction.push_back(sampled("PA", d->source[0][0]));
+            }
             const bool ok = predict
                 ? d->run(i ? predictChroma.c_str() : predictLuma.c_str(), extrapolateBody, prediction, vars, p.width, p.height)
                 : local

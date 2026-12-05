@@ -30,6 +30,13 @@ void attachComparisonFrame(AVFrame *generated, const AVFrame *original)
     av_buffer_unref(&generated->opaque_ref);
     generated->opaque_ref = ref;
 }
+
+// Where a generated frame lies in its pair's interval, 1 being the newer source frame. A predicted
+// frame lies beyond the newer source frame instead of before it.
+double phaseOf(int step, int steps, FrameGenerationMethod method)
+{
+    return double(step) / steps + (method == FrameGenerationMethod::Predict ? 1 : 0);
+}
 }
 
 FrameScheduler::FrameScheduler(Present present)
@@ -320,7 +327,7 @@ void FrameScheduler::startWaiting()
         return;
     Pair pair = std::move(*waiting);
     waiting.reset();
-    const double lastPhase = double(pair.steps - 1) / pair.steps + (method == FrameGenerationMethod::Predict ? 1 : 0);
+    const double lastPhase = phaseOf(pair.steps - 1, pair.steps, method);
     const qint64 lastDeadline = pair.due - std::llround((1 - lastPhase) * pair.delta * 1.e6);
     if (clock.nsecsElapsed() / 1000 + jobUs <= lastDeadline)
         generate(std::move(pair));
@@ -333,9 +340,8 @@ void FrameScheduler::generate(Pair pair)
     // The model is chosen for the longest look-ahead; the look-ahead then follows the time it takes.
     const double budget = frameBudget(std::min(pair.delta, 1 / 30.0), pair.steps, longestLookaheadUs() / 1.e6);
     worker.start([this, pair = std::move(pair), gen = generation, method = method, budget] {
-        const auto enqueue = [this, pair, predict = method == FrameGenerationMethod::Predict](int step, const VideoFrameRef& image) {
-            // A predicted frame lies beyond the newer source frame instead of before it.
-            const double phase = double(step) / pair.steps + (predict ? 1 : 0);
+        const auto enqueue = [this, pair, method](int step, const VideoFrameRef& image) {
+            const double phase = phaseOf(step, pair.steps, method);
             const qint64 deadline = pair.due - std::llround((1 - phase) * pair.delta * 1.e6);
             const qint64 late = clock.nsecsElapsed() / 1000 - deadline;
             needLookahead(pair.lookahead + late);

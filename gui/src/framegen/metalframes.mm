@@ -448,8 +448,8 @@ std::vector<VideoFrameRef> MetalFrames::interpolate(
         const bool local = method == FrameGenerationMethod::Motion || predict;
         if (predict && !d->extrapolate)
             return {};
-        const bool vision = !predict && local && d->takeFlow(previous);
-        interpolatorName = vision ? "Vision flow" : local && !predict ? "block matching" : nullptr;
+        const bool vision = method == FrameGenerationMethod::Motion && d->takeFlow(previous);
+        interpolatorName = vision ? "Vision flow" : method == FrameGenerationMethod::Motion ? "block matching" : nullptr;
         if (local) {
             if (!d->motionFields(cmd, layout, current->width, current->height, a, b, vision ? d->flow : nil, motion))
                 return {};
@@ -516,7 +516,7 @@ std::vector<VideoFrameRef> MetalFrames::interpolate(
         }
         [cmd commit];
         // Vision starts behind this pair's GPU work and has until the next pair arrives.
-        if (local && !predict)
+        if (method == FrameGenerationMethod::Motion)
             d->startFlow(previous, current);
         [cmd waitUntilCompleted];
         if (cmd.status != MTLCommandBufferStatusCompleted) {
