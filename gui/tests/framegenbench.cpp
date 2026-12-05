@@ -190,12 +190,22 @@ int main(int argc, char** argv)
         for (int i = 0; i < 2; ++i)
             engine.interpolate(blank, blank, steps, FrameGenerationMethod::Motion);
     }
-    VideoFrameRef previous = read(stream);
+    VideoFrameRef previous = read(stream), predicted;
+    // Low lag predicts the frame after the newer source frame, so it is scored against the next pair's middle.
+    double predictTotal = 0, predictWorst = 99, predictMs = 0;
+    int predictPairs = 0;
+    long predictHudChanged = 0;
     for (VideoFrameRef current = read(stream), middle = read(truth); current && middle;
          previous = current, current = read(stream), middle = read(truth), ++pairs) {
         const double repeat = lumaPsnr(previous.get(), middle.get());
         total[3] += repeat;
         worst[3] = std::min(worst[3], repeat);
+        if (predicted && !timingOnly) {
+            const double score = lumaPsnr(predicted.get(), middle.get());
+            predictTotal += score;
+            predictWorst = std::min(predictWorst, score);
+            ++predictPairs;
+        }
         for (int m = 0; m < methods; ++m) {
             const auto start = std::chrono::steady_clock::now();
             auto generated = engine.interpolate(previous, current, steps, FrameGenerationMethod(m),
@@ -223,6 +233,19 @@ int main(int argc, char** argv)
             if (arguments.size() > 3 && pairs % 8 == 4)
                 saveCrop(generated[0].get(), arguments[3].toStdString() + "-" + std::to_string(pairs) + "-m" + std::to_string(m) + ".pgm",
                     middle->width / 2 - 192, middle->height / 2 - 192, 384);
+        }
+        if (!useNeural) {
+            const auto start = std::chrono::steady_clock::now();
+            auto ahead = engine.interpolate(previous, current, steps, FrameGenerationMethod::Predict);
+            predictMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            if (ahead.empty()) {
+                fprintf(stderr, "Low lag produced no frame\n");
+                return 1;
+            }
+            if (hud)
+                for (const auto& image : ahead)
+                    predictHudChanged += hudChanges(image.get(), current.get());
+            predicted = ahead[0];
         }
         if (arguments.size() > 3 && pairs % 8 == 4)
             saveCrop(middle.get(), arguments[3].toStdString() + "-" + std::to_string(pairs) + "-truth.pgm",
@@ -253,5 +276,9 @@ int main(int argc, char** argv)
     for (int m = 0; m < 4; ++m)
         printf("%-13s mean %.2f dB  worst %.2f dB%s\n", m < 3 ? names[m] : "Repeat", total[m] / pairs, worst[m],
             m < 3 ? (" " + std::to_string(milliseconds[m] / pairs).substr(0, 5) + " ms/pair incl. upload").c_str() : "");
+    printf("%-13s mean %.2f dB  worst %.2f dB %.2f ms/pair incl. upload, against the frame after the newer one\n", "Low lag",
+        predictTotal / std::max(predictPairs, 1), predictWorst, predictMs / std::max(pairs, 1));
+    if (hud)
+        printf("HUD rows changed: Local motion %ld, Low lag %ld\n", hudChanged, predictHudChanged);
     return 0;
 }

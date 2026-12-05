@@ -199,6 +199,34 @@ bool checkWholeFrameMethods(Engine &engine)
     return true;
 }
 
+// Low lag carries the newer frame on along its motion: a steady pan continues past it, and a cut
+// or an unreliable turn shows the newer frame unchanged.
+bool checkPrediction(Engine &engine)
+{
+    const auto a = picture(0), b = picture(12);
+    for (int multiplier : { 2, 3, 4 }) {
+        const auto frames = engine.interpolate(a, b, multiplier, FrameGenerationMethod::Predict);
+        if (int(frames.size()) != multiplier - 1)
+            return false;
+        for (int k = 1; k < multiplier; ++k) {
+            const auto ahead = picture(12 + 12 * k / multiplier);
+            if (frames[k - 1] == b || lumaError(frames[k - 1], ahead) >= .3 * lumaError(b, ahead)) {
+                std::fprintf(stderr, "Low lag did not continue the pan at phase %d/%d\n", k, multiplier);
+                return false;
+            }
+        }
+    }
+    for (const auto& [before, after] : { std::pair { picture(0, 90), picture(0, 900) },
+                                          std::pair { turningScene(0), turningScene(.39) } }) {
+        for (const auto& frame : engine.interpolate(before, after, 3, FrameGenerationMethod::Predict))
+            if (frame != after) {
+                std::fprintf(stderr, "Low lag moved a frame across a cut or an unreliable turn\n");
+                return false;
+            }
+    }
+    return true;
+}
+
 bool checkMovingDetail(Engine &engine)
 {
     auto first = texturedScene(0), last = texturedScene(1);
@@ -281,7 +309,7 @@ int main()
         std::fprintf(stderr, "Incorrect camera pan, lettering or blend reconstruction\n");
         return 1;
     }
-    if (!checkMovingDetail(engine))
+    if (!checkMovingDetail(engine) || !checkPrediction(engine))
         return 1;
     const auto beforeTurn = turningScene(0), afterTurn = turningScene(.39);
     for (int rate : rates) {

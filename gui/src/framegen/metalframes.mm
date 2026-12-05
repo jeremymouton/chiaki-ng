@@ -86,6 +86,7 @@ struct MetalFrames::Impl {
     id<MTLCommandQueue> queue = nil;
     id<MTLComputePipelineState> estimate = nil, propagate = nil, assess = nil, refine = nil, synthesize = nil;
     id<MTLComputePipelineState> camera = nil, wholeFrame = nil, flowSynthesize = nil, assessFlow = nil, followFlow = nil;
+    id<MTLComputePipelineState> extrapolate = nil;
     bool attempted = false;
     // Vision runs on its own queue so it adds no delay: each pair uses the flow of the pair
     // before, and the block vectors take over wherever that no longer fits.
@@ -151,6 +152,7 @@ struct MetalFrames::Impl {
             flowSynthesize = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"synthesizeFlow"] error:&error];
             assessFlow = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"assessFlow"] error:&error];
             followFlow = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"followFlow"] error:&error];
+            extrapolate = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"extrapolate"] error:&error];
             queue = [device newCommandQueue];
         }
         if (error)
@@ -442,9 +444,12 @@ std::vector<VideoFrameRef> MetalFrames::interpolate(
         std::array<id<MTLTexture>, 2> motion {};
         id<MTLBuffer> cameraMotion = nil;
         id<MTLBuffer> holdLocal = nil;
-        const bool local = method == FrameGenerationMethod::Motion;
-        const bool vision = local && d->takeFlow(previous);
-        interpolatorName = vision ? "Vision flow" : local ? "block matching" : nullptr;
+        const bool predict = method == FrameGenerationMethod::Predict;
+        const bool local = method == FrameGenerationMethod::Motion || predict;
+        if (predict && !d->extrapolate)
+            return {};
+        const bool vision = !predict && local && d->takeFlow(previous);
+        interpolatorName = vision ? "Vision flow" : local && !predict ? "block matching" : nullptr;
         if (local) {
             if (!d->motionFields(cmd, layout, current->width, current->height, a, b, vision ? d->flow : nil, motion))
                 return {};
@@ -504,14 +509,14 @@ std::vector<VideoFrameRef> MetalFrames::interpolate(
                 [enc setTexture:out[i] atIndex:4];
                 [enc setBytes:phase length:sizeof(phase) atIndex:0];
                 [enc setBytes:size length:sizeof(size) atIndex:1];
-                run(enc, vision ? d->flowSynthesize : local ? d->synthesize : d->wholeFrame, layout.planes[i].width,
-                    layout.planes[i].height);
+                run(enc, predict ? d->extrapolate : vision ? d->flowSynthesize : local ? d->synthesize : d->wholeFrame,
+                    layout.planes[i].width, layout.planes[i].height);
             }
             result.push_back(std::move(frame));
         }
         [cmd commit];
         // Vision starts behind this pair's GPU work and has until the next pair arrives.
-        if (local)
+        if (local && !predict)
             d->startFlow(previous, current);
         [cmd waitUntilCompleted];
         if (cmd.status != MTLCommandBufferStatusCompleted) {
@@ -526,7 +531,7 @@ std::vector<VideoFrameRef> MetalFrames::interpolate(
         // Returning the original references lets the scheduler keep native cadence on a hold.
         if (hold) {
             for (int k = 1; k < multiplier; ++k)
-                result[k - 1] = 2 * k < multiplier ? previous : current;
+                result[k - 1] = 2 * k < multiplier && !predict ? previous : current;
         }
         return result;
     }

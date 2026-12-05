@@ -3430,7 +3430,7 @@ QJsonObject QmlMainWindow::frameGenerationState() const
 {
     if (!frame_generator) return {};
     return {{"target", settings->GetFrameGenerationTarget()}, {"method", int(settings->GetFrameGenerationMethod())}, {"display", display_hz},
-            {"methods", QJsonArray{tr("Local motion"), tr("Camera pan"), tr("Frame blend")}},
+            {"methods", QJsonArray{tr("Local motion"), tr("Camera pan"), tr("Frame blend"), tr("Low lag")}},
             {"rate", frame_generator->rate()}, {"delayMs", frame_generator->delayMs()}, {"status", frame_generator->status()},
             {"engine", QString::fromLatin1(frame_generator->interpolator() ? frame_generator->interpolator() : "")}};
 }

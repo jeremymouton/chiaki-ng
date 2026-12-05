@@ -65,7 +65,8 @@ struct Arrival {
 };
 
 // Submits 60 transport frames at their real 60 Hz times, as the decoder would.
-Counts play(int fps, const std::function<Arrival(int)>& at, int frames = 60)
+Counts play(int fps, const std::function<Arrival(int)>& at, int frames = 60,
+    FrameGenerationMethod method = FrameGenerationMethod::Motion)
 {
     Counts counts;
     QElapsedTimer clock;
@@ -80,7 +81,7 @@ Counts play(int fps, const std::function<Arrival(int)>& at, int frames = 60)
         lastShownUs = shown;
         counts.lastLagMs = shown / 1000.0 - frame.pts * 1000;
     });
-    scheduler.setRate(fps);
+    scheduler.setRate(fps, method);
     clock.start();
     for (int i = 0; i < frames; ++i) {
         const Arrival arrival = at(i);
@@ -213,6 +214,11 @@ int main(int argc, char** argv)
         // source interval plus the longest look-ahead), then has generated frames on time.
         & expectShortLookahead("60 fps game dropping to 30 at 60",
             [&] { return play(60, [](int i) { return steady(i < 240 ? 2 * i : 480 + 4 * ((i - 240) / 2)); }, 360); },
-            50, 80, 40);
+            50, 80, 40)
+        // Low lag shows each source frame as it arrives: the look-ahead only covers the margin.
+        & expectShortLookahead("Low lag: 30 fps game at 60 for 5 s",
+            [&] { return play(60, [&](int i) { return steady(thirty(i)); }, 300, FrameGenerationMethod::Predict); }, 135, 30, 8)
+        & expectShortLookahead("Low lag: 30 fps game at 90 for 5 s",
+            [&] { return play(90, [&](int i) { return steady(thirty(i)); }, 300, FrameGenerationMethod::Predict); }, 270, 20, 8);
     return ok ? 0 : 1;
 }

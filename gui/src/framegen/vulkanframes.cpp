@@ -450,6 +450,60 @@ const char* synthesizeBody = R"(
     imageStore(OUT, gid, color);
 )";
 
+// Mirrors extrapolate in motion.metal. Needs LA0 and LB0, the two frames' luma.
+const char* extrapolateHelpers = R"(
+// BWD is bound for exact block vectors; the carried position reads it bilinearly.
+vec3 fieldAt(vec2 uv)
+{
+    ivec2 size = textureSize(BWD, 0);
+    vec2 p = uv * vec2(size) - 0.5;
+    ivec2 i = ivec2(floor(p));
+    vec2 f = p - vec2(i);
+    vec3 a = texelFetch(BWD, clamp(i, ivec2(0), size - 1), 0).xyz;
+    vec3 b = texelFetch(BWD, clamp(i + ivec2(1, 0), ivec2(0), size - 1), 0).xyz;
+    vec3 c = texelFetch(BWD, clamp(i + ivec2(0, 1), ivec2(0), size - 1), 0).xyz;
+    vec3 d = texelFetch(BWD, clamp(i + ivec2(1, 1), ivec2(0), size - 1), 0).xyz;
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+)";
+const char* extrapolateBody = R"(
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 osize = imageSize(OUT);
+    if (gid.x >= osize.x || gid.y >= osize.y) return;
+    vec2 uv = (vec2(gid) + 0.5) / vec2(osize);
+    vec4 color = texelFetch(PB, gid, 0);
+    bool still = true;
+    for (int j = 0; j < 9 && still; ++j) {
+        vec2 p = uv + vec2(j % 3 - 1, j / 3 - 1) / lsize;
+        still = abs(textureLod(LA0, p, 0.0).r - textureLod(LB0, p, 0.0).r) * lumaScale < 0.008;
+    }
+    if (hold == 0u && !still) {
+        vec2 gridSize = vec2(textureSize(BWD, 0)) * 4.0;
+        vec2 gridUV = uv * lsize / gridSize;
+        vec2 r0 = fieldAt(gridUV).xy;
+        vec2 cell = gridUV + r0 * phaseT / gridSize;
+        vec3 r = fieldAt(cell);
+        vec2 step = 1.0 / vec2(textureSize(BWD, 0));
+        float bestCost = -1.0;
+        for (int i = 1; i < 5; ++i) {
+            vec3 v = texture(BWD, cell + trajectoryTaps[i] * step).xyz;
+            if (distance(v.xy, r.xy) < 1.5) continue;
+            if (bestCost < 0.0)
+                bestCost = trajectoryError(uv + r.xy * phaseT / lsize, -r.xy, 1.0) * lumaScale;
+            float cost = trajectoryError(uv + v.xy * phaseT / lsize, -v.xy, 1.0) * lumaScale + 0.01;
+            if (cost < bestCost) {
+                bestCost = cost;
+                r = v;
+            }
+        }
+        if (r.z <= 0.09)
+            color = samplePicture(PB, uv + r.xy * phaseT / lsize, lsize);
+    }
+    if (quantum > 0.0)
+        color = floor(color / quantum + 0.5) * quantum;
+    imageStore(OUT, gid, color);
+)";
+
 const char* cameraHeader = R"(
 shared vec4 samples[64];
 shared uint votes[64];
@@ -1171,7 +1225,8 @@ std::vector<VideoFrameRef> VulkanFrames::interpolate(const VideoFrameRef& previo
     bufferParams.host_readable = true;
     if (!pl_buf_recreate(d->gpu, &d->decision, &bufferParams))
         return {};
-    const bool local = method == FrameGenerationMethod::Motion;
+    const bool predict = method == FrameGenerationMethod::Predict;
+    const bool local = method == FrameGenerationMethod::Motion || predict;
     // One buffer carries the decision: a hold flag for local motion, or the camera pan and blend flag.
     pl_var holdVar = pl_var_uint("hold"), resultVar = pl_var_vec4("result"), motionVar = pl_var_vec4("motion");
     pl_buffer_var holdLayout { holdVar, pl_std430_layout(0, &holdVar) };
@@ -1217,7 +1272,16 @@ std::vector<VideoFrameRef> VulkanFrames::interpolate(const VideoFrameRef& previo
                 synthesis.push_back(sampled("LA0", d->level(0, 0)));
                 synthesis.push_back(sampled("LB0", d->level(1, 0)));
             }
-            const bool ok = local
+            static const std::string predictLuma = std::string("#define LA0 PA\n#define LB0 PB\n") + pictureHelpers + motionHelpers + extrapolateHelpers;
+            static const std::string predictChroma = std::string(pictureHelpers) + motionHelpers + extrapolateHelpers;
+            std::vector<pl_shader_desc> prediction { sampled("PB", d->source[1][i]), sampled("BWD", d->fine[1], false),
+                image("OUT", d->output[k - 1][i]), buffer("HOLD", d->decision, &holdLayout) };
+            prediction.push_back(i ? sampled("LA0", d->level(0, 0)) : sampled("PA", d->source[0][0]));
+            if (i)
+                prediction.push_back(sampled("LB0", d->level(1, 0)));
+            const bool ok = predict
+                ? d->run(i ? predictChroma.c_str() : predictLuma.c_str(), extrapolateBody, prediction, vars, p.width, p.height)
+                : local
                 ? d->run(i ? chromaPlane.c_str() : lumaPlane.c_str(), synthesizeBody, synthesis, vars, p.width, p.height)
                 : d->run(pictureHelpers, wholeFrameBody,
                       { sampled("PA", d->source[0][i]), sampled("PB", d->source[1][i]),
@@ -1244,7 +1308,7 @@ std::vector<VideoFrameRef> VulkanFrames::interpolate(const VideoFrameRef& previo
     for (int k = 1; k < multiplier; ++k) {
         // Returning the original references lets the scheduler keep native cadence on a hold.
         if (hold) {
-            result.push_back(2 * k < multiplier ? previous : current);
+            result.push_back(2 * k < multiplier && !predict ? previous : current);
             continue;
         }
         auto frame = onGpu ? d->gpuFrame(current.get(), layout, k - 1) : d->download(current.get(), layout, k - 1);

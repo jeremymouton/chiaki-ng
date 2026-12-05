@@ -31,6 +31,7 @@ const motionNotes = [
     "Tracks moving objects. Unreliable turns can drop to source FPS.",
     "Moves the whole image during a pan. Independent motion can stay at source FPS.",
     "Crossfades between frames. Fast motion can show a double edge.",
+    "Shows each game frame as it arrives and predicts the next. Adds almost no lag; edges smear when motion changes.",
 ];
 const scalerDescriptions = {
     "GPU sampling": "Uses the graphics hardware’s built-in sampling. Fast and simple.",

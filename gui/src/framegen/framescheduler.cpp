@@ -102,6 +102,9 @@ bool FrameScheduler::keepsFramesOnGpu() const
 
 qint64 FrameScheduler::longestLookaheadUs() const
 {
+    // Predicted frames follow their source frame, so the wait only covers late arrivals.
+    if (method == FrameGenerationMethod::Predict)
+        return 20000;
 #ifdef CHIAKI_RIFE
     // Lets the larger RIFE model finish a 60 fps midpoint, and the smaller one two frames at 90.
     if (method == FrameGenerationMethod::Motion)
@@ -317,7 +320,8 @@ void FrameScheduler::startWaiting()
         return;
     Pair pair = std::move(*waiting);
     waiting.reset();
-    const qint64 lastDeadline = pair.due - std::llround(pair.delta / pair.steps * 1.e6);
+    const double lastPhase = double(pair.steps - 1) / pair.steps + (method == FrameGenerationMethod::Predict ? 1 : 0);
+    const qint64 lastDeadline = pair.due - std::llround((1 - lastPhase) * pair.delta * 1.e6);
     if (clock.nsecsElapsed() / 1000 + jobUs <= lastDeadline)
         generate(std::move(pair));
 }
@@ -329,8 +333,9 @@ void FrameScheduler::generate(Pair pair)
     // The model is chosen for the longest look-ahead; the look-ahead then follows the time it takes.
     const double budget = frameBudget(std::min(pair.delta, 1 / 30.0), pair.steps, longestLookaheadUs() / 1.e6);
     worker.start([this, pair = std::move(pair), gen = generation, method = method, budget] {
-        const auto enqueue = [this, pair](int step, const VideoFrameRef& image) {
-            const double phase = double(step) / pair.steps;
+        const auto enqueue = [this, pair, predict = method == FrameGenerationMethod::Predict](int step, const VideoFrameRef& image) {
+            // A predicted frame lies beyond the newer source frame instead of before it.
+            const double phase = double(step) / pair.steps + (predict ? 1 : 0);
             const qint64 deadline = pair.due - std::llround((1 - phase) * pair.delta * 1.e6);
             const qint64 late = clock.nsecsElapsed() / 1000 - deadline;
             needLookahead(pair.lookahead + late);

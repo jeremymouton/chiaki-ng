@@ -504,6 +504,55 @@ kernel void synthesize(texture2d<float, access::sample> a [[texture(0)]],
     out.write(color, gid);
 }
 
+// Frame B carried on along its motion, at phase.t of the interval after it. The backward field
+// says where each block of B was in A, so the content now at uv came from uv + t * that vector.
+// Pixels that did not change from A to B, such as HUD text over a moving scene, stay as they are.
+kernel void extrapolate(texture2d<float, access::sample> b [[texture(1)]],
+                        texture2d<float, access::sample> backward [[texture(3)]],
+                        texture2d<float, access::write> out [[texture(4)]], texture2d<float, access::sample> lumaA [[texture(5)]],
+                        texture2d<float, access::sample> lumaB [[texture(6)]], constant Phase &phase [[buffer(0)]],
+                        constant float2 &lumaSize [[buffer(1)]], constant uint &hold [[buffer(2)]],
+                        uint2 gid [[thread_position_in_grid]])
+{
+    if (gid.x >= out.get_width() || gid.y >= out.get_height())
+        return;
+    float2 uv = (float2(gid) + 0.5f) / float2(out.get_width(), out.get_height());
+    float4 color = b.sample(linearSampler, uv);
+    bool still = true;
+    for (int j = 0; j < 9 && still; ++j) {
+        float2 p = uv + float2(j % 3 - 1, j / 3 - 1) / lumaSize;
+        still = abs(lumaA.sample(linearSampler, p, level(0)).r - lumaB.sample(linearSampler, p, level(0)).r) * phase.lumaScale < 0.008f;
+    }
+    if (!hold && !still) {
+        float2 gridSize = float2(backward.get_width(), backward.get_height()) * fineTile;
+        float2 gridUV = uv * lumaSize / gridSize;
+        float t = phase.t;
+        float2 r0 = backward.sample(linearSampler, gridUV).xy;
+        float2 cell = gridUV + r0 * t / gridSize;
+        float3 r = backward.sample(linearSampler, cell).xyz;
+        // Where neighbouring blocks move differently, take the vector that carries B's pixel back
+        // onto the same content in A.
+        float2 step = 1 / float2(backward.get_width(), backward.get_height());
+        float bestCost = -1;
+        for (int i = 1; i < 5; ++i) {
+            float3 v = backward.sample(nearestSampler, cell + trajectoryTaps[i] * step).xyz;
+            if (distance(v.xy, r.xy) < 1.5f) continue;
+            if (bestCost < 0)
+                bestCost = trajectoryError(lumaA, lumaB, uv + r.xy * t / lumaSize, -r.xy, 1, lumaSize) * phase.lumaScale;
+            float cost = trajectoryError(lumaA, lumaB, uv + v.xy * t / lumaSize, -v.xy, 1, lumaSize) * phase.lumaScale + 0.01f;
+            if (cost < bestCost) {
+                bestCost = cost;
+                r = v;
+            }
+        }
+        if (r.z <= 0.09f)
+            color = samplePicture(b, uv + r.xy * t / lumaSize, lumaSize);
+    }
+    if (phase.quantum > 0)
+        color = round(color / phase.quantum) * phase.quantum;
+    out.write(color, gid);
+}
+
 // Mean luma difference of a 3x3 patch carried from A and B along motion v (in uv units).
 float alignmentError(texture2d<float, access::sample> lumaA, texture2d<float, access::sample> lumaB, float2 uv,
                      float2 v, float t, float2 lumaSize)
