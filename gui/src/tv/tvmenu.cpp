@@ -427,8 +427,6 @@ bool TvMenu::writeSetting(const QString& key, const QJsonValue& value)
         d->window->setPictureDetail(value.toInt());
     if (key == "videoPreset")
         d->window->setVideoPreset(static_cast<QmlMainWindow::VideoPreset>(value.toInt()));
-    if (key.startsWith("resolution"))
-        prefs->setProperty(("bitrate" + key.mid(10)).toUtf8().constData(), 0);
     if (key == "wifiStreamingMode")
         d->window->getBackend()->wifiStreamingMode()->setEnabled(value.toBool());
     return true;
