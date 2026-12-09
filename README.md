@@ -14,8 +14,6 @@
 - **Less delay**: controllers are read every millisecond during play, sound plays sooner, and the stream's Motion controls can measure your input lag.
 - **TV-style menu**: Play, Picture, Stream, Controls, Consoles and General.
 - **Picture panel during play**: adjust the picture and compare it with the original while you play.
-- Steam Deck: opens fullscreen in game mode; optional trackpad haptics.
-- Windows: opens fullscreen when started from Steam.
 
 ### Android TV (Chromecast with Google TV, Xiaomi Mi TV Stick)
 
