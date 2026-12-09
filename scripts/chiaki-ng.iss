@@ -33,6 +33,9 @@ ArchitecturesInstallIn64BitMode=x64compatible
 DisableDirPage=no
 ChangesAssociations=yes
 DefaultGroupName={#MyAppName}
+; Installs from before the ChiakiVibe name move out of their Chiaki TV folders (see InstallDelete).
+UsePreviousAppDir=no
+UsePreviousGroup=no
 AllowNoIcons=yes
 LicenseFile=..\LICENSES\AGPL-3.0-only-OpenSSL.txt
 ; Uncomment the following line to run in non administrative install mode (install for current user only.)
@@ -84,6 +87,9 @@ Source: "{#MyAppPath}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 [InstallDelete]
 ; Steam's Add a Non-Steam Game listed chiaki.exe under this older shortcut's name
 Type: files; Name: "{group}\{#MyAppName} (OpenGL).lnk"
+Type: filesandordirs; Name: "{autopf}\Chiaki TV"
+Type: filesandordirs; Name: "{autoprograms}\Chiaki TV"
+Type: files; Name: "{autodesktop}\Chiaki TV.lnk"
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

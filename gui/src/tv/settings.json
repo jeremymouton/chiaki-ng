@@ -58,7 +58,7 @@
   "rendererBackend": {
     "label": "Graphics backend",
     "group": "Picture",
-    "help": "On macOS, Vulkan uses Metal through MoltenVK. Restart Chiaki TV after changing the backend.",
+    "help": "On macOS, Vulkan uses Metal through MoltenVK. Restart ChiakiVibe after changing the backend.",
     "options": [
       {
         "value": 0,

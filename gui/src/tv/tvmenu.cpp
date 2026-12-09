@@ -382,7 +382,7 @@ void TvMenu::sendState()
         { "trialDetail", d->trialDetail }, { "savedMode", d->savedMode }, { "trialMode", d->trialMode },
         { "motionEdited", d->trialMotion != d->savedMotion || d->trialMethod != d->savedMethod }, { "lens", d->window->pictureLensMode() },
         { "split", d->window->pictureSplit() }, { "original", d->original },
-        { "version", QStringLiteral("Chiaki TV " CHIAKI_VERSION ", build " CHIAKI_BUILD) } };
+        { "version", QStringLiteral("ChiakiVibe " CHIAKI_VERSION ", build " CHIAKI_BUILD) } };
     const auto motion = d->window->frameGenerationState();
     if (!motion.isEmpty()) state.insert("motion", motion);
     if (session) state.insert("lag", session->GetInputLagMeter()->state());

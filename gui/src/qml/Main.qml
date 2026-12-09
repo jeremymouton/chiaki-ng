@@ -262,7 +262,7 @@ Item {
             name, () => Chiaki.window.removeTvRoute(routeId));
     }
     function confirmQuit() {
-        root.showConfirmDialog(qsTr("Quit Chiaki TV?"), qsTr("Close the application."), () => Qt.quit());
+        root.showConfirmDialog(qsTr("Quit ChiakiVibe?"), qsTr("Close the application."), () => Qt.quit());
     }
 
     function showMainView() {

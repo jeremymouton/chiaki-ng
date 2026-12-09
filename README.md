@@ -1,9 +1,9 @@
 
 ![chiaki-ng Logo](gui/res/chiaking-logo.svg)
 
-# ChiakiVibeTV — a chiaki-ng fork
+# ChiakiVibe — a chiaki-ng fork
 
-> **This is a fork of [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng) v1.10.1** maintained by [@jeremymouton](https://github.com/jeremymouton). It ships on macOS, Windows, Steam Deck (AppImage), and Android TV (Chromecast / Xiaomi stick) under the name **Chiaki TV** (desktop) and **ChiakiVibe TV** (Android TV).
+> **This is a fork of [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng) v1.10.1** maintained by [@jeremymouton](https://github.com/jeremymouton). It ships on macOS, Windows, Steam Deck (AppImage), and Android TV (Chromecast / Xiaomi stick) as **ChiakiVibe**.
 >
 > The fork keeps upstream's code at its core and adds the features below on top. Upstream's README continues below.
 
@@ -25,7 +25,7 @@
 
 ### Windows specifically
 
-- Installer drops the OpenGL Start menu shortcut; Steam entry is "Chiaki TV"; launcher opens fullscreen when Steam starts it.
+- Installer drops the OpenGL Start menu shortcut; Steam entry is "ChiakiVibe"; launcher opens fullscreen when Steam starts it.
 - Menu WebEngine renders on the GPU, so animated "Try live picture" controls play.
 
 ### Android TV (Chromecast with Google TV, Xiaomi Mi TV Stick)
@@ -47,10 +47,10 @@
 
 `builds/` in this fork ships signed installers/APKs from the latest verified run:
 
-- `Chiaki TV.app` (macOS bundle)
-- `ChiakiTV-Setup.exe` (Windows)
-- `ChiakiTV-SteamDeck.AppImage` (Steam Deck)
-- `ChiakiVibe-TV.apk` (Android TV — 32-bit and 64-bit ARM, signed)
+- `ChiakiVibe-macOS.zip` (macOS app)
+- `ChiakiVibe-Setup.exe` (Windows)
+- `ChiakiVibe-SteamDeck.AppImage` (Steam Deck)
+- `ChiakiVibe-AndroidTV.apk` (Android TV — 32-bit and 64-bit ARM, signed)
 
 ## Relationship to upstream
 

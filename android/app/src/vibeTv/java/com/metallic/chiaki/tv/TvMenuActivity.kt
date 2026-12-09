@@ -193,7 +193,7 @@ class TvMenuActivity: ComponentActivity()
 				.put("Input", "Set up your controller.")
 				.put("General", "Logs for troubleshooting."))
 			.put("oneStreamProfile", true)
-			.put("version", "Chiaki TV ${BuildConfig.VERSION_NAME}, build ${BuildConfig.CHIAKI_BUILD}")
+			.put("version", "ChiakiVibe ${BuildConfig.VERSION_NAME}, build ${BuildConfig.CHIAKI_BUILD}")
 			.put("help", help)
 		web.evaluateJavascript("window.tvUpdate($state)", null)
 	}

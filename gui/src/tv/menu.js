@@ -785,7 +785,7 @@ function drawRail() {
     const host = currentHost(),
         playing = live();
     const who = el("div", "console");
-    who.append(el("b", "", host?.name || "Chiaki TV"));
+    who.append(el("b", "", host?.name || "ChiakiVibe"));
     const status = el("span");
     if (playing || host) status.append(el("i", "lamp " + (playing ? "ready" : host.state)));
     status.append(document.createTextNode(playing ? "Playing" : host ? hostStatus(host) : "No console yet"));
