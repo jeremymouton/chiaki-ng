@@ -17,6 +17,7 @@
 
 ### Android TV (Chromecast with Google TV, Xiaomi Mi TV Stick)
 
+- Runs on Chromecast with Google TV, where the original chiaki-ng Android app crashes.
 - The same menu as the desktop apps.
 - Sign in with your PlayStation account to add a console; no link code needed.
 - DualSense adaptive triggers, rumble and light bar on a controller paired to the TV.
