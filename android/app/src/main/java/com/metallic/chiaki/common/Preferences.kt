@@ -165,6 +165,11 @@ class Preferences(context: Context)
 		get() = sharedPreferences.getBoolean(buttonHapticEnabledKey, true)
 		set(value) { sharedPreferences.edit().putBoolean(buttonHapticEnabledKey, value).apply() }
 
+	val tunneledVideoKey get() = resources.getString(R.string.preferences_tunneled_video_key)
+	var tunneledVideo
+		get() = sharedPreferences.getBoolean(tunneledVideoKey, false)
+		set(value) { sharedPreferences.edit().putBoolean(tunneledVideoKey, value).apply() }
+
 	val wifiStreamingModeKey get() = resources.getString(R.string.preferences_wifi_streaming_mode_key)
 	var wifiStreamingMode
 		get() = sharedPreferences.getBoolean(wifiStreamingModeKey, false)

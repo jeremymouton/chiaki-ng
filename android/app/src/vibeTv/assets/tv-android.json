@@ -4,5 +4,6 @@
     "motionEnabled": {"label": "Motion sensors", "group": "Input", "toggle": true},
     "adaptiveTriggers": {"label": "Adaptive triggers", "group": "Input", "toggle": true, "help": "Sends trigger resistance, rumble and light effects to a paired DualSense over Bluetooth. Experimental: it uses a hidden Android API and may not work on every device."},
     "fsrSharpening": {"label": "FSR sharpening", "group": "Picture", "toggle": true, "help": "Sharpens fine detail with AMD FSR's RCAS pass. Applies from the next stream."},
-    "fsrSharpness": {"label": "Sharpness", "group": "Picture", "min": 0, "max": 100, "step": 5, "requires": {"fsrSharpening": true}}
+    "fsrSharpness": {"label": "Sharpness", "group": "Picture", "min": 0, "max": 100, "step": 5, "requires": {"fsrSharpening": true}},
+    "tunneledVideo": {"label": "Tunneled video", "group": "Picture", "toggle": true, "help": "Sends the picture straight to the TV's video layer instead of through Android's screen compositor, which can show each frame sooner. FSR sharpening does not apply. Applies from the next stream."}
 }

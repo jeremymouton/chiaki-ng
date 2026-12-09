@@ -142,6 +142,7 @@
     <string name="preferences_adaptive_triggers_key">adaptive_triggers</string>
     <string name="preferences_button_haptic_enabled_key">button_haptic_enabled</string>
     <string name="preferences_log_verbose_key">log_verbose</string>
+    <string name="preferences_tunneled_video_key">tunneled_video</string>
     <string name="preferences_wifi_streaming_mode_key">wifi_streaming_mode</string>
     <string name="preferences_import_settings_key">import_settings</string>
     <string name="preferences_export_settings_key">export_settings</string>

@@ -53,6 +53,7 @@ class StreamSession(
 
 	private var surfaceTexture: SurfaceTexture? = null
 	private var surface: Surface? = null
+	private var tunneled = false
 	private var fsrRenderer: FsrRenderer? = null
 
 	init
@@ -104,7 +105,7 @@ class StreamSession(
 			session.start()
 			val surface = surface
 			if(surface != null)
-				session.setSurface(surface)
+				session.setSurface(surface, tunneled)
 			this.session = session
 		}
 		catch(e: CreateError)
@@ -140,9 +141,13 @@ class StreamSession(
 		}
 	}
 
-	/** With [fsrSharpness] set, frames reach the view through [FsrRenderer] instead of directly. */
-	fun attachToSurfaceView(surfaceView: SurfaceView, fsrSharpness: Int?)
+	/**
+	 * With [fsrSharpness] set, frames reach the view through [FsrRenderer] instead of directly.
+	 * [tunneled] sends them straight to the TV's video layer.
+	 */
+	fun attachToSurfaceView(surfaceView: SurfaceView, fsrSharpness: Int?, tunneled: Boolean)
 	{
+		this.tunneled = tunneled
 		surfaceView.holder.addCallback(object: SurfaceHolder.Callback {
 			override fun surfaceCreated(holder: SurfaceHolder) { }
 
@@ -166,13 +171,13 @@ class StreamSession(
 					}
 				} ?: holder.surface
 				this@StreamSession.surface = surface
-				session?.setSurface(surface)
+				session?.setSurface(surface, tunneled)
 			}
 
 			override fun surfaceDestroyed(holder: SurfaceHolder)
 			{
 				this@StreamSession.surface = null
-				session?.setSurface(null)
+				session?.setSurface(null, tunneled)
 				fsrRenderer?.release()
 				fsrRenderer = null
 			}
@@ -188,7 +193,7 @@ class StreamSession(
 					return
 				surfaceTexture = surface
 				this@StreamSession.surface = Surface(surfaceTexture)
-				session?.setSurface(Surface(surface))
+				session?.setSurface(Surface(surface), false)
 			}
 
 			override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean

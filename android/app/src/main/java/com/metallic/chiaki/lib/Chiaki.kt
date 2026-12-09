@@ -93,7 +93,7 @@ private class ChiakiNative
 		@JvmStatic external fun sessionStop(ptr: Long): Int
 		@JvmStatic external fun sessionGotoBed(ptr: Long): Int
 		@JvmStatic external fun sessionJoin(ptr: Long): Int
-		@JvmStatic external fun sessionSetSurface(ptr: Long, surface: Surface?)
+		@JvmStatic external fun sessionSetSurface(ptr: Long, surface: Surface?, tunneled: Boolean)
 		@JvmStatic external fun sessionSetControllerState(ptr: Long, controllerState: ControllerState)
 		@JvmStatic external fun sessionSetLoginPin(ptr: Long, pin: String)
 		@JvmStatic external fun motionTrackerCreate(): Long
@@ -445,9 +445,10 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean)
 		event(HapticStrengthEvent(left, right))
 	}
 
-	fun setSurface(surface: Surface?)
+	/** [tunneled] asks the decoder to send frames straight to the TV's video layer. */
+	fun setSurface(surface: Surface?, tunneled: Boolean)
 	{
-		ChiakiNative.sessionSetSurface(nativePtr, surface)
+		ChiakiNative.sessionSetSurface(nativePtr, surface, tunneled)
 	}
 
 	fun setControllerState(controllerState: ControllerState)

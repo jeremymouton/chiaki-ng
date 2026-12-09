@@ -51,6 +51,7 @@ fun settingValues(preferences: Preferences, hdr: Boolean): JSONObject
 		.put("adaptiveTriggers", preferences.adaptiveTriggers)
 		.put("fsrSharpening", preferences.fsrSharpening)
 		.put("fsrSharpness", preferences.fsrSharpness)
+		.put("tunneledVideo", preferences.tunneledVideo)
 		.put("logVerbose", preferences.logVerbose)
 		.put("wifiStreamingMode", preferences.wifiStreamingMode)
 	val resolution = Preferences.resolutionAll.indexOf(preferences.resolution) + 1
@@ -80,6 +81,7 @@ fun writeSetting(preferences: Preferences, key: String, value: Any?)
 		key == "adaptiveTriggers" -> preferences.adaptiveTriggers = value as? Boolean ?: return
 		key == "fsrSharpening" -> preferences.fsrSharpening = value as? Boolean ?: return
 		key == "fsrSharpness" -> preferences.fsrSharpness = (value as? Number ?: return).toInt()
+		key == "tunneledVideo" -> preferences.tunneledVideo = value as? Boolean ?: return
 		key == "logVerbose" -> preferences.logVerbose = value as? Boolean ?: return
 		key == "wifiStreamingMode" -> preferences.wifiStreamingMode = value as? Boolean ?: return
 		key.startsWith("resolution") ->

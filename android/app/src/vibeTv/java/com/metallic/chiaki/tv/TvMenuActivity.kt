@@ -176,7 +176,9 @@ class TvMenuActivity: ComponentActivity()
 		val hdr = screenIsHdr10
 		val help = JSONObject().put("wifiStreamingMode",
 			"Keeps Wi-Fi in its low-latency mode while you play. Android still decides when to search for other networks.")
-		if(hdr && preferences.codec == Preferences.Codec.CODEC_H265_HDR)
+		if(preferences.tunneledVideo)
+			help.put("fsrSharpening", "Does not apply while Tunneled video is on.")
+		else if(hdr && preferences.codec == Preferences.Codec.CODEC_H265_HDR)
 			help.put("fsrSharpening", "Does not apply to H.265 HDR streams.")
 		val state = JSONObject()
 			.put("screen", if(form != null) "form" else "home")

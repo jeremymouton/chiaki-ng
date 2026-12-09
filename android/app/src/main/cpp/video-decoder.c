@@ -8,6 +8,7 @@
 #include <media/NdkMediaFormat.h>
 #include <android/native_window_jni.h>
 
+#include <dlfcn.h>
 #include <string.h>
 #include <time.h>
 
@@ -17,6 +18,12 @@
 // output buffers. Frames dropped then leave every later frame without its reference, so until
 // the first frame is decoded, wait for a slot instead.
 #define STARTUP_INPUT_BUFFER_TIMEOUT_MS 1000
+// A tunneled decoder hands out no output buffers, so its output thread only wakes to check for shutdown.
+#define TUNNELED_OUTPUT_POLL_US 100000
+
+typedef void (*FrameRenderedCallback)(AMediaCodec *codec, void *user, int64_t media_time_us, int64_t system_ns);
+typedef media_status_t (*SetOnFrameRenderedCallback)(AMediaCodec *codec, FrameRenderedCallback callback, void *user);
+typedef media_status_t (*SetParameters)(AMediaCodec *codec, const AMediaFormat *params);
 
 static void *android_chiaki_video_decoder_output_thread_func(void *user);
 
@@ -35,10 +42,9 @@ ChiakiErrorCode android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *dec
 	decoder->target_width = target_width;
 	decoder->target_height = target_height;
 	decoder->target_codec = codec;
+	decoder->tunneled = false;
 	decoder->shutdown_output = false;
-	decoder->delay_sum_us = 0;
-	decoder->delay_max_us = 0;
-	decoder->delay_frames = 0;
+	decoder->decode_delay = (AndroidChiakiDelayStats){ .name = "Video decode delay" };
 	return chiaki_mutex_init(&decoder->codec_mutex, false);
 }
 
@@ -73,7 +79,103 @@ void android_chiaki_video_decoder_fini(AndroidChiakiVideoDecoder *decoder)
 	chiaki_mutex_fini(&decoder->codec_mutex);
 }
 
-void android_chiaki_video_decoder_set_surface(AndroidChiakiVideoDecoder *decoder, JNIEnv *env, jobject surface)
+static void delay_stats_add(AndroidChiakiDelayStats *stats, ChiakiLog *log, int64_t delay_us)
+{
+	stats->sum_us += delay_us;
+	if(delay_us > stats->max_us)
+		stats->max_us = delay_us;
+	if(++stats->frames < DELAY_LOG_FRAMES)
+		return;
+	CHIAKI_LOGI(log, "%s: %.1f ms average, %.1f ms longest over %u frames",
+		stats->name, stats->sum_us / 1000.0 / stats->frames, stats->max_us / 1000.0, stats->frames);
+	stats->sum_us = 0;
+	stats->max_us = 0;
+	stats->frames = 0;
+}
+
+static int64_t queued_at_us(AndroidChiakiVideoDecoder *decoder, int64_t timestamp)
+{
+	return __atomic_load_n(&decoder->queued_us[timestamp % ANDROID_CHIAKI_VIDEO_DECODER_PENDING_MAX], __ATOMIC_ACQUIRE);
+}
+
+static void frame_rendered(AMediaCodec *codec, void *user, int64_t media_time_us, int64_t system_ns)
+{
+	AndroidChiakiVideoDecoder *decoder = user;
+	__atomic_store_n(&decoder->decoding, true, __ATOMIC_RELEASE);
+	delay_stats_add(&decoder->screen_delay, decoder->log, system_ns / 1000 - queued_at_us(decoder, media_time_us));
+}
+
+// For media functions newer than the app's oldest supported system.
+static void *mediandk_function(const char *name)
+{
+	void *mediandk = dlopen("libmediandk.so", RTLD_NOW);
+	return mediandk ? dlsym(mediandk, name) : NULL;
+}
+
+static void watch_frames_rendered(AndroidChiakiVideoDecoder *decoder)
+{
+	SetOnFrameRenderedCallback set_callback = mediandk_function("AMediaCodec_setOnFrameRenderedCallback");
+	if(!set_callback || set_callback(decoder->codec, frame_rendered, decoder) != AMEDIA_OK)
+		CHIAKI_LOGI(decoder->log, "This system does not report when video frames reach the screen");
+}
+
+// Without it a tunneled decoder may hold the first frame until an audio clock starts.
+static void show_first_frame_at_once(AndroidChiakiVideoDecoder *decoder)
+{
+	SetParameters set_parameters = mediandk_function("AMediaCodec_setParameters");
+	if(!set_parameters)
+		return;
+	AMediaFormat *params = AMediaFormat_new();
+	AMediaFormat_setInt32(params, "tunnel-peek", 1);
+	media_status_t r = set_parameters(decoder->codec, params);
+	AMediaFormat_delete(params);
+	if(r != AMEDIA_OK)
+		CHIAKI_LOGW(decoder->log, "The decoder refused tunnel peek: %d", (int)r);
+}
+
+static AMediaFormat *decoder_format(AndroidChiakiVideoDecoder *decoder, const char *mime)
+{
+	AMediaFormat *format = AMediaFormat_new();
+	AMediaFormat_setString(format, AMEDIAFORMAT_KEY_MIME, mime);
+	AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_WIDTH, decoder->target_width);
+	AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_HEIGHT, decoder->target_height);
+	// AMEDIAFORMAT_KEY_LOW_LATENCY, declared from API 30; older systems ignore the key.
+	AMediaFormat_setInt32(format, "low-latency", 1);
+	if(decoder->target_codec == CHIAKI_CODEC_H265_HDR)
+	{
+		// MediaFormat's COLOR_STANDARD_BT2020, COLOR_TRANSFER_ST2084 and COLOR_RANGE_LIMITED,
+		// for a decoder that does not take them from the stream.
+		AMediaFormat_setInt32(format, "color-standard", 6);
+		AMediaFormat_setInt32(format, "color-transfer", 6);
+		AMediaFormat_setInt32(format, "color-range", 2);
+	}
+	// Without an audio sync id, which only Java's MediaCodec can get, Codec2 tunnels with
+	// realtime sync.
+	if(decoder->tunneled)
+		AMediaFormat_setInt32(format, "feature-tunneled-playback", 1);
+	return format;
+}
+
+static media_status_t configure_decoder(AndroidChiakiVideoDecoder *decoder, const char *mime)
+{
+	decoder->codec = AMediaCodec_createDecoderByType(mime);
+	if(!decoder->codec)
+	{
+		CHIAKI_LOGE(decoder->log, "Failed to create AMediaCodec for mime type %s", mime);
+		return AMEDIA_ERROR_UNKNOWN;
+	}
+	AMediaFormat *format = decoder_format(decoder, mime);
+	media_status_t r = AMediaCodec_configure(decoder->codec, format, decoder->window, NULL, 0);
+	AMediaFormat_delete(format);
+	if(r != AMEDIA_OK)
+	{
+		AMediaCodec_delete(decoder->codec);
+		decoder->codec = NULL;
+	}
+	return r;
+}
+
+void android_chiaki_video_decoder_set_surface(AndroidChiakiVideoDecoder *decoder, JNIEnv *env, jobject surface, bool tunneled)
 {
 	chiaki_mutex_lock(&decoder->codec_mutex);
 
@@ -90,8 +192,13 @@ void android_chiaki_video_decoder_set_surface(AndroidChiakiVideoDecoder *decoder
 	if(decoder->codec)
 	{
 #if __ANDROID_API__ >= 23
+		ANativeWindow *new_window = ANativeWindow_fromSurface(env, surface);
+		if(new_window == decoder->window)
+		{
+			ANativeWindow_release(new_window);
+			goto beach;
+		}
 		CHIAKI_LOGI(decoder->log, "Video decoder already initialized, swapping surface");
-		ANativeWindow *new_window = surface ? ANativeWindow_fromSurface(env, surface) : NULL;
 		AMediaCodec_setOutputSurface(decoder->codec, new_window);
 		ANativeWindow_release(decoder->window);
 		decoder->window = new_window;
@@ -104,47 +211,35 @@ void android_chiaki_video_decoder_set_surface(AndroidChiakiVideoDecoder *decoder
 	decoder->window = ANativeWindow_fromSurface(env, surface);
 
 	const char *mime = chiaki_codec_is_h265(decoder->target_codec) ? "video/hevc" : "video/avc";
-	CHIAKI_LOGI(decoder->log, "Initializing decoder with mime %s", mime);
+	decoder->tunneled = tunneled;
+	CHIAKI_LOGI(decoder->log, "Initializing decoder with mime %s%s", mime, tunneled ? ", tunneled" : "");
 
-	decoder->codec = AMediaCodec_createDecoderByType(mime);
 	decoder->parameter_sets_sent = false;
 	__atomic_store_n(&decoder->decoding, false, __ATOMIC_RELEASE);
-	if(!decoder->codec)
+	media_status_t r = configure_decoder(decoder, mime);
+	if(r != AMEDIA_OK && decoder->tunneled)
 	{
-		CHIAKI_LOGE(decoder->log, "Failed to create AMediaCodec for mime type %s", mime);
-		goto error_surface;
+		CHIAKI_LOGW(decoder->log, "The decoder refused tunneled mode (%d), using the regular path", (int)r);
+		decoder->tunneled = false;
+		r = configure_decoder(decoder, mime);
 	}
-
-	AMediaFormat *format = AMediaFormat_new();
-	AMediaFormat_setString(format, AMEDIAFORMAT_KEY_MIME, mime);
-	AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_WIDTH, decoder->target_width);
-	AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_HEIGHT, decoder->target_height);
-	// AMEDIAFORMAT_KEY_LOW_LATENCY, declared from API 30; older systems ignore the key.
-	AMediaFormat_setInt32(format, "low-latency", 1);
-	if(decoder->target_codec == CHIAKI_CODEC_H265_HDR)
-	{
-		// MediaFormat's COLOR_STANDARD_BT2020, COLOR_TRANSFER_ST2084 and COLOR_RANGE_LIMITED,
-		// for a decoder that does not take them from the stream.
-		AMediaFormat_setInt32(format, "color-standard", 6);
-		AMediaFormat_setInt32(format, "color-transfer", 6);
-		AMediaFormat_setInt32(format, "color-range", 2);
-	}
-
-	media_status_t r = AMediaCodec_configure(decoder->codec, format, decoder->window, NULL, 0);
 	if(r != AMEDIA_OK)
 	{
 		CHIAKI_LOGE(decoder->log, "AMediaCodec_configure() failed: %d", (int)r);
-		AMediaFormat_delete(format);
-		goto error_codec;
+		goto error_surface;
 	}
+	decoder->screen_delay = (AndroidChiakiDelayStats){
+		.name = decoder->tunneled ? "Video decoder input to screen, tunneled" : "Video decoder input to screen" };
+	watch_frames_rendered(decoder);
 
 	r = AMediaCodec_start(decoder->codec);
-	AMediaFormat_delete(format);
 	if(r != AMEDIA_OK)
 	{
 		CHIAKI_LOGE(decoder->log, "AMediaCodec_start() failed: %d", (int)r);
 		goto error_codec;
 	}
+	if(decoder->tunneled)
+		show_first_frame_at_once(decoder);
 
 	ChiakiErrorCode err = chiaki_thread_create(&decoder->output_thread, android_chiaki_video_decoder_output_thread_func, decoder);
 	if(err != CHIAKI_ERR_SUCCESS)
@@ -271,21 +366,6 @@ beach:
 	return r;
 }
 
-static void note_decode_delay(AndroidChiakiVideoDecoder *decoder, int64_t timestamp)
-{
-	int64_t delay = now_us() - __atomic_load_n(&decoder->queued_us[timestamp % ANDROID_CHIAKI_VIDEO_DECODER_PENDING_MAX], __ATOMIC_ACQUIRE);
-	decoder->delay_sum_us += delay;
-	if(delay > decoder->delay_max_us)
-		decoder->delay_max_us = delay;
-	if(++decoder->delay_frames < DELAY_LOG_FRAMES)
-		return;
-	CHIAKI_LOGI(decoder->log, "Video decode delay: %.1f ms average, %.1f ms longest over %u frames",
-		decoder->delay_sum_us / 1000.0 / decoder->delay_frames, decoder->delay_max_us / 1000.0, decoder->delay_frames);
-	decoder->delay_sum_us = 0;
-	decoder->delay_max_us = 0;
-	decoder->delay_frames = 0;
-}
-
 static void *android_chiaki_video_decoder_output_thread_func(void *user)
 {
 	AndroidChiakiVideoDecoder *decoder = user;
@@ -293,11 +373,11 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user)
 	while(1)
 	{
 		AMediaCodecBufferInfo info;
-		ssize_t status = AMediaCodec_dequeueOutputBuffer(decoder->codec, &info, -1);
+		ssize_t status = AMediaCodec_dequeueOutputBuffer(decoder->codec, &info, decoder->tunneled ? TUNNELED_OUTPUT_POLL_US : -1);
 		if(status >= 0)
 		{
 			if(info.size != 0)
-				note_decode_delay(decoder, info.presentationTimeUs);
+				delay_stats_add(&decoder->decode_delay, decoder->log, now_us() - queued_at_us(decoder, info.presentationTimeUs));
 			AMediaCodec_releaseOutputBuffer(decoder->codec, (size_t)status, info.size != 0);
 			__atomic_store_n(&decoder->decoding, true, __ATOMIC_RELEASE);
 			if(info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM)
