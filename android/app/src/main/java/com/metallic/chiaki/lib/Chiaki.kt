@@ -445,7 +445,6 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean)
 		event(HapticStrengthEvent(left, right))
 	}
 
-	/** [tunneled] asks the decoder to send frames straight to the TV's video layer. */
 	fun setSurface(surface: Surface?, tunneled: Boolean)
 	{
 		ChiakiNative.sessionSetSurface(nativePtr, surface, tunneled)

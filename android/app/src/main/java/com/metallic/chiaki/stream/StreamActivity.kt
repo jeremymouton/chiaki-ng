@@ -144,10 +144,11 @@ class StreamActivity : AppCompatActivity()
 
 		//viewModel.session.attachToTextureView(textureView)
 		val preferences = Preferences(this)
+		val tunneled = preferences.tunneledVideo
 		val fsrSharpness = preferences.fsrSharpness.takeIf {
-			preferences.fsrSharpening && !preferences.tunneledVideo && viewModel.session.connectInfo.videoProfile.codec != Codec.CODEC_H265_HDR
+			preferences.fsrSharpening && !tunneled && viewModel.session.connectInfo.videoProfile.codec != Codec.CODEC_H265_HDR
 		}
-		viewModel.session.attachToSurfaceView(binding.surfaceView, fsrSharpness, preferences.tunneledVideo)
+		viewModel.session.attachToSurfaceView(binding.surfaceView, fsrSharpness, tunneled)
 		viewModel.session.state.observe(this, Observer { this.stateChanged(it) })
 		adjustStreamViewAspect()
 
