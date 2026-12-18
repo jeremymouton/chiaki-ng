@@ -11,10 +11,15 @@ import androidx.lifecycle.OnLifecycleEvent
 import com.metallic.chiaki.common.Preferences
 import com.metallic.chiaki.lib.ControllerState
 
+// The PS5's touchpad coordinates, as the desktop build sends them
+private const val PS_TOUCHPAD_MAX_X = 1920
+private const val PS_TOUCHPAD_MAX_Y = 1079
+
 class StreamInput(val context: Context, val preferences: Preferences)
 {
 	var controllerStateChangedCallback: ((ControllerState) -> Unit)? = null
 	var activeControllerChangedCallback: ((Int?) -> Unit)? = null
+	var controllerTouchpadChangedCallback: (() -> Unit)? = null
 
 	val controllerState: ControllerState get()
 	{
@@ -33,7 +38,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		if(motionControllerState.r2State > 0U)
 			controllerState.r2State = motionControllerState.r2State
 
-		return controllerState or touchControllerState
+		return controllerState or controllerTouchpadState or touchControllerState
 	}
 
 	private fun phoneMotionState(): ControllerState
@@ -64,6 +69,8 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	private val sensorControllerState = ControllerState() // from Motion Sensors
 	private val keyControllerState = ControllerState() // from KeyEvents
 	private val motionControllerState = ControllerState() // from MotionEvents
+	private val controllerTouchpadState = ControllerState() // from the controller's captured touchpad
+	private val controllerTouchpadIds = mutableMapOf<Int, UByte>() // pointer id to touch id
 	var touchControllerState = ControllerState()
 		set(value)
 		{
@@ -81,14 +88,26 @@ class StreamInput(val context: Context, val preferences: Preferences)
 
 	private val inputManager = context.getSystemService(Context.INPUT_SERVICE) as InputManager
 	private val inputDeviceListener = object: InputManager.InputDeviceListener {
-		override fun onInputDeviceAdded(deviceId: Int) = activeControllerMaybeChanged()
+		override fun onInputDeviceAdded(deviceId: Int) = devicesChanged()
 		override fun onInputDeviceRemoved(deviceId: Int)
 		{
 			if(deviceId == lastInputDeviceId)
 				lastInputDeviceId = null
-			activeControllerMaybeChanged()
+			devicesChanged()
 		}
-		override fun onInputDeviceChanged(deviceId: Int) = activeControllerMaybeChanged()
+		override fun onInputDeviceChanged(deviceId: Int) = devicesChanged()
+	}
+
+	private fun devicesChanged()
+	{
+		activeControllerMaybeChanged()
+		controllerTouchpadChangedCallback?.invoke()
+	}
+
+	val controllerTouchpadConnected: Boolean get() = InputDevice.getDeviceIds().any { id ->
+		InputDevice.getDevice(id)?.let {
+			it.vendorId == DualSense.VENDOR_SONY && (it.supportsSource(InputDevice.SOURCE_TOUCHPAD) || it.supportsSource(InputDevice.SOURCE_MOUSE))
+		} ?: false
 	}
 
 	private val sensorEventListener = object: SensorEventListener {
@@ -251,8 +270,50 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		return true
 	}
 
+	// Captured touchpad events carry the pad's own coordinates
+	private fun onControllerTouchpadEvent(event: MotionEvent): Boolean
+	{
+		val device = event.device ?: return false
+		val rangeX = device.getMotionRange(MotionEvent.AXIS_X, event.source) ?: return false
+		val rangeY = device.getMotionRange(MotionEvent.AXIS_Y, event.source) ?: return false
+		fun scale(v: Float, range: InputDevice.MotionRange, max: Int) =
+			((v - range.min) / range.range * max).toInt().coerceIn(0, max).toUShort()
+		fun x(i: Int) = scale(event.getX(i), rangeX, PS_TOUCHPAD_MAX_X)
+		fun y(i: Int) = scale(event.getY(i), rangeY, PS_TOUCHPAD_MAX_Y)
+
+		val state = controllerTouchpadState
+		when(event.actionMasked)
+		{
+			MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+				val i = event.actionIndex
+				state.startTouch(x(i), y(i))?.let { controllerTouchpadIds[event.getPointerId(i)] = it }
+			}
+			MotionEvent.ACTION_MOVE -> for(i in 0 until event.pointerCount)
+				controllerTouchpadIds[event.getPointerId(i)]?.let { state.setTouchPos(it, x(i), y(i)) }
+			MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP ->
+				controllerTouchpadIds.remove(event.getPointerId(event.actionIndex))?.let { state.stopTouch(it) }
+			MotionEvent.ACTION_CANCEL -> {
+				releaseControllerTouchpad()
+				return true
+			}
+		}
+		state.buttons = if(event.buttonState and MotionEvent.BUTTON_PRIMARY != 0) ControllerState.BUTTON_TOUCHPAD else 0U
+		controllerStateUpdated()
+		return true
+	}
+
+	fun releaseControllerTouchpad()
+	{
+		controllerTouchpadIds.values.forEach { controllerTouchpadState.stopTouch(it) }
+		controllerTouchpadIds.clear()
+		controllerTouchpadState.buttons = 0U
+		controllerStateUpdated()
+	}
+
 	fun onGenericMotionEvent(event: MotionEvent): Boolean
 	{
+		if(event.isFromSource(InputDevice.SOURCE_TOUCHPAD))
+			return onControllerTouchpadEvent(event)
 		if(event.source and InputDevice.SOURCE_CLASS_JOYSTICK != InputDevice.SOURCE_CLASS_JOYSTICK)
 			return false
 		noteInputDevice(event)

@@ -21,6 +21,7 @@
 - The same menu as the desktop apps.
 - Sign in with your PlayStation account to add a console; no link code needed.
 - DualSense adaptive triggers, rumble and light bar on a controller paired to the TV.
+- The DualSense touchpad works in games, instead of moving a mouse pointer.
 - Less input lag, an optional Tunneled video mode, and the TV switches to the PS5's 59.94 Hz while you play.
 - HDR on HDR TVs, and optional sharpening.
 

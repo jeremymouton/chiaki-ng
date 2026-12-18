@@ -87,6 +87,7 @@ class StreamActivity : AppCompatActivity()
 		})[StreamViewModel::class.java]
 
 		viewModel.input.observe(this)
+		viewModel.input.controllerTouchpadChangedCallback = { updatePointerCapture() }
 
 		binding = ActivityStreamBinding.inflate(layoutInflater)
 		setContentView(binding.root)
@@ -298,6 +299,21 @@ class StreamActivity : AppCompatActivity()
 		super.onWindowFocusChanged(hasFocus)
 		if(hasFocus)
 			hideSystemUI()
+		updatePointerCapture()
+	}
+
+	// Uncaptured, Android turns the controller's touchpad into a mouse pointer
+	private fun updatePointerCapture()
+	{
+		if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && hasWindowFocus() && viewModel.input.controllerTouchpadConnected)
+			binding.root.requestPointerCapture()
+	}
+
+	override fun onPointerCaptureChanged(hasCapture: Boolean)
+	{
+		super.onPointerCaptureChanged(hasCapture)
+		if(!hasCapture)
+			viewModel.input.releaseControllerTouchpad()
 	}
 
 	private fun hideSystemUI()
