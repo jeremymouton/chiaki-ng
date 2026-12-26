@@ -44,6 +44,7 @@ class StreamSession;
 class QmlBackend;
 class TvMenu;
 class FrameScheduler;
+class VulkanFrames;
 class RtxVideo;
 class QOffscreenSurface;
 class QOpenGLContext;
@@ -172,7 +173,7 @@ public:
     void setRtxVideoQuality(int quality);
     QJsonObject frameGenerationState() const;
     bool generatingFrames() const { return generation_rate.loadAcquire() > 0; }
-    bool generatingFramesOnGpu() const { return generating_on_gpu.loadAcquire() != 0; }
+    bool prepareGpuInput(AVFrame* frame, int sourceFps);
     void setFrameGenerationTarget(int fps);
     void setFrameGenerationMethod(int value);
     VideoPreset videoPreset() const;
@@ -380,6 +381,10 @@ private:
     void presentOutputFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, qint64 decoder_delivery_us);
     double outputIntervalMs() const;
     std::unique_ptr<FrameScheduler> frame_generator;
+#ifndef __APPLE__
+    QMutex sampler_mutex;
+    std::unique_ptr<VulkanFrames> cadence_sampler;
+#endif
     int display_hz = 0;
     QMetaObject::Connection refresh_connection;
     void refreshFrameGeneration();

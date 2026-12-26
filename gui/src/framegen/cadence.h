@@ -3,6 +3,16 @@ extern "C" {
 #include <libavutil/frame.h>
 }
 
+// A Vulkan frame carries these 8-bit luma samples in opaque_ref. A private
+// tag distinguishes them from the renderer and comparison references.
+namespace cadence {
+inline constexpr int columns = 96, rows = 54;
+inline char samplesTag;
+}
+
+// A decoder may switch bit depth without changing the outer hardware format.
+bool samePictureLayout(const AVFrame* previous, const AVFrame* current);
+
 // Remote Play sends a 30 fps game's frames twice in its 60 Hz stream. Small encoder refinements
 // still count as a repeat; movement across the picture does not.
 bool repeatsFrame(const AVFrame* previous, const AVFrame* current);

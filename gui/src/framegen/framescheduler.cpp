@@ -262,9 +262,7 @@ void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
     const double delta = frame.pts - previousPts;
     const qint64 offset = std::llround((frame.pts - originPts) * 1.e6);
     qint64 arrivalError = now - originUs - offset;
-    if (previous
-        && (delta <= 0 || delta > .25 || previous->format != current->format
-            || previous->width != current->width || previous->height != current->height))
+    if (previous && (delta <= 0 || delta > .25 || !samePictureLayout(previous.get(), current.get())))
         reset();
     const qint64 sinceArrivalUs = now - lastArrivalUs;
     lastArrivalUs = now;

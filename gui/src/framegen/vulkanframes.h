@@ -17,6 +17,9 @@ public:
     // Work on this device instead of one of the engine's own, so that Vulkan-decoded frames come in and
     // generated frames go out without leaving the GPU. The device must outlive the engine.
     void useDevice(pl_vulkan vk);
+    // Run on a dedicated instance on the decoder delivery thread, before
+    // passing the frame to the scheduler. False requests the software path.
+    bool sampleCadence(AVFrame* frame);
     bool keepsFramesOnGpu(FrameGenerationMethod method) const;
     std::vector<VideoFrameRef> interpolate(
         const VideoFrameRef& previous, const VideoFrameRef& current, int multiplier,

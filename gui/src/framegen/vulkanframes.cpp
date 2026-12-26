@@ -1,5 +1,6 @@
 #include "vulkanframes.h"
 #include "framebufferpool.h"
+#include "cadence.h"
 #ifdef CHIAKI_RIFE
 #include "rifeframes.h"
 #endif
@@ -103,6 +104,17 @@ const char* copyBody = R"(
     ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(gid, imageSize(DST)))) return;
     imageStore(DST, gid, texelFetch(SRC, gid, 0) * gain);
+)";
+
+// Match cadence.cpp's integer sample positions and high eight bits exactly.
+// Truncating a normalised 10-bit value directly to 8-bit would round differently.
+const char* sampleBody = R"(
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 grid = imageSize(DST);
+    if (any(greaterThanEqual(gid, grid))) return;
+    ivec2 p = (2 * gid + 1) * frameSize / (2 * grid);
+    float word = round(texelFetch(SRC, p, 0).r * levels);
+    imageStore(DST, gid, vec4(floor(word / divisor) / 255.0));
 )";
 
 const char* estimateBody = R"(
@@ -782,6 +794,7 @@ struct VulkanFrames::Impl {
     pl_dispatch sharedDispatch = nullptr;
     pl_tex source[2][3] {}, pyramid[2][levels - 1] {}, coarse[2] {}, coherent[2] {}, fine[2] {}, output[7][3] {};
     pl_tex mapping[4] {};
+    pl_tex samples = nullptr;
     // The newer frame of the last pair, whose textures serve as the older frame of the next one.
     std::weak_ptr<AVFrame> lastCurrent;
     AVBufferRef* outputFrames = nullptr;
@@ -821,6 +834,7 @@ struct VulkanFrames::Impl {
             for (auto& planes : output)
                 for (auto& t : planes) pl_tex_destroy(gpu, &t);
             for (auto& t : mapping) pl_tex_destroy(gpu, &t);
+            pl_tex_destroy(gpu, &samples);
             pl_buf_destroy(gpu, &decision);
         }
         pl_dispatch_destroy(&sharedDispatch);
@@ -1093,6 +1107,42 @@ void VulkanFrames::useDevice(pl_vulkan vk)
     d = std::make_unique<Impl>();
     d->neural = neural;
     d->shared = vk;
+}
+
+bool VulkanFrames::sampleCadence(AVFrame* frame)
+{
+    using namespace cadence;
+    if (!accepts(frame) || frame->format != AV_PIX_FMT_VULKAN || frame->opaque_ref || !d->onThisDevice(frame)
+        || !d->prepare() || !d->texture(d->samples, columns, rows, pl_find_named_fmt(d->gpu, "r8"), false, true))
+        return false;
+    pl_frame mapped {};
+    if (!d->map(frame, mapped))
+        return false;
+    const pl_tex luma = mapped.num_planes == 2 ? mapped.planes[0].texture : nullptr;
+    const int depth = luma ? luma->params.format->component_depth[0] : 0;
+    const bool deep = pictureFormat(frame) == AV_PIX_FMT_P010LE;
+    const int size[2] = { frame->width, frame->height };
+    bool ok = deep ? depth == 10 || depth == 16 : depth == 8;
+    if (ok) {
+        const float levels = float((1 << depth) - 1), divisor = float(1 << (depth - 8));
+        ok = d->run(nullptr, sampleBody, { sampled("SRC", luma, false), image("DST", d->samples) },
+            { variable(pl_var_ivec2("frameSize"), size), variable(pl_var_float("levels"), &levels),
+              variable(pl_var_float("divisor"), &divisor) }, columns, rows);
+    }
+    d->unmap(mapped);
+    if (!ok)
+        return false;
+    auto* data = static_cast<uint8_t*>(av_malloc(columns * rows));
+    if (!data)
+        return false;
+    pl_tex_transfer_params transfer {};
+    transfer.tex = d->samples;
+    transfer.ptr = data;
+    if (pl_tex_download(d->gpu, &transfer))
+        frame->opaque_ref = av_buffer_create(data, columns * rows, av_buffer_default_free, &samplesTag, AV_BUFFER_FLAG_READONLY);
+    if (!frame->opaque_ref)
+        av_free(data);
+    return frame->opaque_ref != nullptr;
 }
 
 bool VulkanFrames::keepsFramesOnGpu(FrameGenerationMethod method) const

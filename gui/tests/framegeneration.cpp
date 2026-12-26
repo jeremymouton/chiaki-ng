@@ -1,6 +1,7 @@
 #ifdef FRAME_ENGINE_VULKAN
 #include "vulkanframes.h"
 using Engine = VulkanFrames;
+bool checkVulkanCadence();
 #else
 #include "metalframes.h"
 using Engine = MetalFrames;
@@ -314,6 +315,12 @@ int main()
 {
     if (!Engine::supported())
         return 77;
+#ifdef FRAME_ENGINE_VULKAN
+    if (!checkVulkanCadence()) {
+        std::fprintf(stderr, "Vulkan repeat sampling failed\n");
+        return 1;
+    }
+#endif
     if (!checkReuse()) {
         std::fprintf(stderr, "Generated frame reuse or lifetime failure\n");
         return 1;

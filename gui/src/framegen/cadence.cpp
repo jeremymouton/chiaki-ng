@@ -1,11 +1,20 @@
 #include "cadence.h"
+extern "C" {
+#include <libavutil/hwcontext.h>
+}
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 
 namespace {
-constexpr int columns = 96, rows = 54;
+using namespace cadence;
+
+const uint8_t* samples(const AVFrame* f)
+{
+    const auto* ref = f->opaque_ref;
+    return ref && ref->size == columns * rows && av_buffer_get_opaque(ref) == &samplesTag ? ref->data : nullptr;
+}
 
 // Luma as 8-bit levels; P010 keeps its ten bits at the top of each word.
 int luma(const AVFrame* f, int x, int y)
@@ -22,21 +31,43 @@ int luma(const AVFrame* f, int x, int y)
 }
 }
 
+bool samePictureLayout(const AVFrame* previous, const AVFrame* current)
+{
+    if (!previous || !current || previous->format != current->format
+        || previous->width != current->width || previous->height != current->height)
+        return false;
+    if (!previous->hw_frames_ctx || !current->hw_frames_ctx)
+        return previous->hw_frames_ctx == current->hw_frames_ctx;
+    const auto* a = reinterpret_cast<const AVHWFramesContext*>(previous->hw_frames_ctx->data);
+    const auto* b = reinterpret_cast<const AVHWFramesContext*>(current->hw_frames_ctx->data);
+    return a->sw_format == b->sw_format && a->device_ctx == b->device_ctx;
+}
+
 bool repeatsFrame(const AVFrame* previous, const AVFrame* current)
 {
-    if (!previous || !current || previous->hw_frames_ctx || previous->format != current->format
-        || previous->width != current->width || previous->height != current->height || previous->width < columns
-        || previous->height < rows)
+    if (!samePictureLayout(previous, current) || previous->width < columns || previous->height < rows)
         return false;
+    constexpr int limit = columns * rows / 500;
     int changed = 0;
+    if (previous->hw_frames_ctx || current->hw_frames_ctx) {
+        const auto* a = samples(previous);
+        const auto* b = samples(current);
+        if (!a || !b)
+            return false;
+        for (int i = 0; i < columns * rows; ++i)
+            if (std::abs(a[i] - b[i]) > 6 && ++changed > limit)
+                return false;
+        return true;
+    }
     for (int j = 0; j < rows; ++j) {
         const int y = (2 * j + 1) * current->height / (2 * rows);
         for (int i = 0; i < columns; ++i) {
             const int x = (2 * i + 1) * current->width / (2 * columns);
-            changed += std::abs(luma(previous, x, y) - luma(current, x, y)) > 6;
+            if (std::abs(luma(previous, x, y) - luma(current, x, y)) > 6 && ++changed > limit)
+                return false;
         }
     }
-    return changed <= columns * rows / 500;
+    return true;
 }
 
 int outputSteps(double sourceInterval, int fps)
