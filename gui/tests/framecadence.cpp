@@ -2,6 +2,7 @@
 #include "framescheduler.h"
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QThread>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -43,6 +44,30 @@ bool repeats(AVFrame* a, AVFrame* b)
     av_frame_free(&a);
     av_frame_free(&b);
     return result;
+}
+
+// Both pictures arrive before the GUI can process the worker's completion event.
+// Keeping the first picture alive here would queue interpolation for an expired pair.
+bool releasesExpiredPair()
+{
+    int shown = 0;
+    const uint8_t* latest = nullptr;
+    FrameScheduler scheduler([&](ChiakiFfmpegFrame frame, int, qint64) {
+        ++shown;
+        latest = frame.frame->data[0];
+        av_frame_free(&frame.frame);
+    });
+    scheduler.setRate(90);
+    AVFrame* first = picture(0);
+    AVBufferRef* probe = av_buffer_ref(first->buf[0]);
+    scheduler.submit({ first, 0, 1 / 30.0, false }, 0, 0);
+    QThread::msleep(160);
+    AVFrame* second = picture(4);
+    scheduler.submit({ second, 1 / 30.0, 1 / 30.0, false }, 0, 0);
+    const int retained = av_buffer_get_ref_count(probe) - 1;
+    av_buffer_unref(&probe);
+    std::printf("160 ms stall: %d stale references, %d source pictures shown\n", retained, shown);
+    return !retained && shown == 1 && latest == second->data[0];
 }
 
 struct Counts {
@@ -174,6 +199,8 @@ int main(int argc, char** argv)
         return 77;
     // Compile the GPU kernels once, as the app does before a stream needs them.
     FrameEngine().interpolate(ownVideoFrame(picture(0)), ownVideoFrame(picture(2)), 2);
+    if (!releasesExpiredPair())
+        return 1;
     const auto thirty = [](int i) { return 4 * (i / 2); };
     // Game frame 15 is never drawn, so frame 14 fills four transport frames and the pan jumps.
     const auto skipped = [](int i) { return i == 30 || i == 31 ? 56 : 4 * (i / 2); };

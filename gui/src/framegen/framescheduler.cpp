@@ -74,6 +74,7 @@ void FrameScheduler::setStatus(const QString& value)
 void FrameScheduler::reset()
 {
     ++generation;
+    jobUs = 0;
     timer.stop();
     pending.clear();
     waiting.reset();
@@ -306,7 +307,12 @@ void FrameScheduler::submit(ChiakiFfmpegFrame frame, int lost, qint64 delivery)
     holdUs = std::max<qint64>(0, due - now);
     missedSlots += due < now;
     queue({ current, frame.pts, due, lookaheadUs, true, lost });
-    if (steps > 1) {
+    // A real picture due now supersedes every interpolation leading up to it.
+    // Predictions follow that picture, so they can still have time left.
+    const qint64 end = method == FrameGenerationMethod::Predict ? due + std::llround(delta * 1.e6) : due;
+    if (steps > 1 && now >= end)
+        missedSlots += steps - 1;
+    else if (steps > 1) {
         Pair pair { previous, current, previousPts, delta, due, lookaheadUs, steps };
         if (busy)
             waiting = std::move(pair);
@@ -372,9 +378,9 @@ void FrameScheduler::generate(Pair pair)
             this,
             [this, gen, enqueue, published, used, elapsed, images = std::move(images)] {
                 busy = false;
-                jobUs = jobUs ? (3 * jobUs + elapsed) / 4 : elapsed;
                 if (gen != generation)
                     return startWaiting();
+                jobUs = jobUs ? (3 * jobUs + elapsed) / 4 : elapsed;
                 interpolatorName = used;
                 if (images.empty()) {
                     auto latest = previous;
