@@ -1466,6 +1466,8 @@ void StreamSession::InitAudio(unsigned int channels, unsigned int rate)
 		audio_out_overflow_logged = false;
 	}
 
+	audio_backlog = {};
+	audio_frames_to_skip = 0;
 	audio_out_device_frames = obtained.samples;
 	SDL_PauseAudioDevice(audio_out, 0);
 	StartAudioOutDrainThread();
@@ -2000,18 +2002,18 @@ void StreamSession::PushAudioFrame(int16_t *og_buf, size_t samples_count)
 			waiting += (uint32_t)audio_out_ring_fill;
 		}
 		const uint32_t frame_bytes = (uint32_t)(samples_count * audio_out_sample_size);
-		for(auto &spare : audio_spare)
+		if(frame_bytes)
 		{
-			spare.min = qMin(spare.min, waiting);
-			if(++spare.frames < spare.window)
-				continue;
-			if(spare.min >= spare.trigger * frame_bytes && !audio_frames_to_skip)
+			const uint32_t queued = waiting / frame_bytes;
+			// Stop skipping if the device has already caught up during a gap.
+			if(queued <= 1)
+				audio_frames_to_skip = 0;
+			if(!audio_frames_to_skip)
 			{
-				audio_frames_to_skip = spare.min / frame_bytes - spare.keep;
-				CHIAKI_LOGI(log.GetChiakiLog(), "Audio was %u ms behind, dropping that much", audio_frames_to_skip * 10);
+				audio_frames_to_skip = audio_backlog.Observe(queued, chiaki_time_now_monotonic_ms());
+				if(audio_frames_to_skip)
+					CHIAKI_LOGI(log.GetChiakiLog(), "Audio was %u ms behind, dropping that much", audio_frames_to_skip * 10);
 			}
-			spare.min = UINT32_MAX;
-			spare.frames = 0;
 		}
 		audio_waiting_sum += waiting;
 		audio_waiting_min = qMin(audio_waiting_min, waiting);

@@ -289,6 +289,11 @@ if(CHIAKI_ENABLE_TESTS)
     target_link_libraries(chiaki-picture-trial-test PRIVATE chiaki-lib Qt::Gui SDL2::SDL2)
     add_test(NAME picture-trial COMMAND chiaki-picture-trial-test)
 
+    add_executable(chiaki-audio-backlog-test tests/audiobacklog.cpp)
+    target_compile_features(chiaki-audio-backlog-test PRIVATE cxx_std_17)
+    target_include_directories(chiaki-audio-backlog-test PRIVATE include)
+    add_test(NAME audio-backlog COMMAND chiaki-audio-backlog-test)
+
     add_executable(chiaki-overlay-test tests/quickoverlay.cpp)
     target_include_directories(chiaki-overlay-test PRIVATE src)
     target_link_libraries(chiaki-overlay-test PRIVATE Qt::Quick)
