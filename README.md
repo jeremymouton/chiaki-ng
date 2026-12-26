@@ -9,9 +9,9 @@
 
 ### Mac, Windows and Steam Deck
 
-- **Frame generation**: turns a 30 fps stream into 60 or 90 fps, with a Low lag mode for the shortest delay.
+- **Frame generation** turns a 30 fps stream into 60 or 90 fps, with a Low lag mode for the shortest delay. When a stream catches up after a stall, ChiakiVibe skips generating pictures that have already missed their display time.
 - **Steadier streams**: recovers from Wi-Fi dropouts, and an optional Wi-Fi streaming mode stops the Wi-Fi scans that cause stutters.
-- **Less delay**: controllers are read every millisecond during play, sound plays sooner, and the stream's Motion controls can measure your input lag.
+- **Less delay** means controllers are read every millisecond during play. Audio catches up sooner when a large backlog persists. The stream’s Motion controls can measure your input lag.
 - **TV-style menu**: Play, Picture, Stream, Controls, Consoles and General.
 - **Picture panel during play**: adjust the picture and compare it with the original while you play.
 
