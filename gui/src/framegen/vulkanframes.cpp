@@ -1,4 +1,5 @@
 #include "vulkanframes.h"
+#include "framebufferpool.h"
 #ifdef CHIAKI_RIFE
 #include "rifeframes.h"
 #endif
@@ -773,6 +774,7 @@ Context& context()
 }
 
 struct VulkanFrames::Impl {
+    FrameBufferPool readbackPool;
     pl_gpu gpu = nullptr;
     pl_dispatch dispatch = nullptr;
     // The window's device, shared with the decoder and renderer, so frames never leave the GPU.
@@ -1063,13 +1065,8 @@ struct VulkanFrames::Impl {
 
     VideoFrameRef download(const AVFrame* source, const Layout& layout, int phase)
     {
-        auto frame = ownVideoFrame(av_frame_alloc());
+        auto frame = readbackPool.image(source);
         if (!frame)
-            return {};
-        frame->format = source->format;
-        frame->width = source->width;
-        frame->height = source->height;
-        if (av_frame_get_buffer(frame.get(), 64) < 0 || av_frame_copy_props(frame.get(), source) < 0)
             return {};
         for (int i = 0; i < layout.count; ++i) {
             pl_tex_transfer_params transfer {};

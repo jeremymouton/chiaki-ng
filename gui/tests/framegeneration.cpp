@@ -8,6 +8,7 @@ using Engine = MetalFrames;
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <utility>
 
 namespace {
@@ -227,6 +228,37 @@ bool checkPrediction(Engine &engine)
     return true;
 }
 
+bool checkReuse()
+{
+    Engine engine;
+    const auto blend = FrameGenerationMethod::Blend;
+    auto a = picture(0), b = picture(6), c = picture(12);
+    auto first = engine.interpolate(a, b, 2, blend);
+    if (first.size() != 1 || first[0] == a || first[0] == b)
+        return false;
+    auto held = ownVideoFrame(av_frame_clone(first[0].get()));
+    first.clear();
+    auto next = engine.interpolate(b, c, 2, blend);
+    if (!held || next.size() != 1 || next[0]->data[0] == held->data[0])
+        return false;
+    // A nonconsecutive pair must replace the cached input and reuse only the released output.
+    auto* released = next[0]->data[0];
+    next.clear();
+    auto again = engine.interpolate(a, b, 2, blend);
+    if (again.size() != 1 || again[0]->data[0] != released)
+        return false;
+    for (int plane = 0; plane < 2; ++plane) {
+        for (int y = 0; y < (plane ? (height + 1) / 2 : height); ++y)
+            if (std::memcmp(held->data[plane] + y * held->linesize[plane],
+                    again[0]->data[plane] + y * again[0]->linesize[plane], plane ? 4 * ((width + 1) / 2) : 2 * width))
+                return false;
+    }
+    // The old pool may be retired while a renderer still owns a 10-bit image.
+    auto resized = engine.interpolate(texturedScene(0), texturedScene(0.1), 2, blend);
+    return resized.size() == 1 && resized[0]->format == AV_PIX_FMT_NV12
+        && held->color_trc == AVCOL_TRC_SMPTE2084 && lumaError(held, again[0]) == 0;
+}
+
 bool checkMovingDetail(Engine &engine)
 {
     auto first = texturedScene(0), last = texturedScene(1);
@@ -282,6 +314,10 @@ int main()
 {
     if (!Engine::supported())
         return 77;
+    if (!checkReuse()) {
+        std::fprintf(stderr, "Generated frame reuse or lifetime failure\n");
+        return 1;
+    }
     Engine engine;
     auto left = picture(0), right = picture(12);
     const int rates[] = { 2, 3, 4 };

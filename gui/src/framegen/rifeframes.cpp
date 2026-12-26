@@ -1,4 +1,5 @@
 #include "rifeframes.h"
+#include "framebufferpool.h"
 #include "rife_ops.h"
 #ifdef CHIAKI_RIFE_TENSORRT
 #include "rifetensorrt.h"
@@ -331,6 +332,7 @@ RifeRuntime& runtime()
 }
 
 struct RifeFrames::Impl {
+    FrameBufferPool readbackPool;
     ncnn::VulkanDevice* device = nullptr;
     ncnn::VkAllocator* blobs = nullptr;
     ncnn::VkAllocator* staging = nullptr;
@@ -675,13 +677,8 @@ bool RifeFrames::interpolate(const VideoFrameRef& a, const VideoFrameRef& b, int
         cmd.record_pipeline(d->toLuma, { rgb, first.luma, second.luma, lumaOut }, constants, Impl::dispatch(w / perWord, h, 1));
         cmd.record_pipeline(d->toChroma, { rgb, first.luma, second.luma, first.chroma, second.chroma, chromaOut }, constants,
             Impl::dispatch(w / perWord, h / 2, 1));
-        auto frame = ownVideoFrame(av_frame_alloc());
-        if (!frame || av_frame_copy_props(frame.get(), b.get()) < 0)
-            return false;
-        frame->format = b->format;
-        frame->width = w;
-        frame->height = h;
-        if (av_frame_get_buffer(frame.get(), 64) < 0)
+        auto frame = d->readbackPool.image(b.get());
+        if (!frame)
             return false;
         // The readback lands in the frame itself when its rows are contiguous.
         ncnn::Mat luma, chroma;

@@ -1,4 +1,5 @@
 #include "metalframes.h"
+#include "framebufferpool.h"
 #import <AppKit/AppKit.h>
 #import <CoreVideo/CoreVideo.h>
 #import <Metal/Metal.h>
@@ -41,6 +42,19 @@ struct Layout {
 using Textures = std::array<id<MTLTexture>, 3>;
 void releaseMetalBuffer(void* handle, uint8_t*) { CFRelease(handle); }
 
+AVBufferRef* allocateMetalBuffer(void* context, size_t length)
+{
+    id<MTLDevice> device = (__bridge id<MTLDevice>)context;
+    auto buffer = [device newBufferWithLength:length options:MTLResourceStorageModeShared];
+    if (!buffer)
+        return nullptr;
+    void* handle = (__bridge_retained void*)buffer;
+    auto* ref = av_buffer_create(static_cast<uint8_t*>(buffer.contents), length, releaseMetalBuffer, handle, 0);
+    if (!ref)
+        CFRelease(handle);
+    return ref;
+}
+
 // Vision's flow is estimated on a luma copy about 480 pixels wide: on an M1 Pro one A-to-B flow
 // takes about 10 ms there, and tracks game motion better than full-size block matching.
 constexpr int flowWidth = 480;
@@ -82,6 +96,7 @@ void run(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> kerne
 }
 
 struct MetalFrames::Impl {
+    FrameBufferPool outputPools[3];
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
     id<MTLComputePipelineState> estimate = nil, propagate = nil, assess = nil, refine = nil, synthesize = nil;
@@ -360,9 +375,10 @@ struct MetalFrames::Impl {
             if (!align)
                 return {};
             size_t stride = (p.stride + align - 1) / align * align, length = stride * p.height;
-            auto buf = [device newBufferWithLength:length options:MTLResourceStorageModeShared];
-            if (!buf)
+            frame->buf[i] = outputPools[i].get(length, (__bridge void*)device, allocateMetalBuffer);
+            if (!frame->buf[i])
                 return {};
+            auto buf = (__bridge id<MTLBuffer>)av_buffer_pool_buffer_get_opaque(frame->buf[i]);
             auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:p.format
                                                                            width:p.width
                                                                           height:p.height
@@ -372,13 +388,6 @@ struct MetalFrames::Impl {
             textures[i] = [buf newTextureWithDescriptor:desc offset:0 bytesPerRow:stride];
             if (!textures[i])
                 return {};
-            void* handle = (__bridge_retained void*)buf;
-            frame->buf[i]
-                = av_buffer_create(static_cast<uint8_t*>(buf.contents), length, releaseMetalBuffer, handle, 0);
-            if (!frame->buf[i]) {
-                CFRelease(handle);
-                return {};
-            }
             frame->linesize[i] = static_cast<int>(stride);
             frame->data[i] = frame->buf[i]->data;
         }

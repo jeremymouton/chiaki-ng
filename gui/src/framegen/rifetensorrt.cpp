@@ -1,4 +1,5 @@
 #include "rifetensorrt.h"
+#include "framebufferpool.h"
 
 #include <NvInfer.h>
 #include <NvOnnxParser.h>
@@ -247,6 +248,7 @@ bool deep(const AVFrame* f) { return f->format == AV_PIX_FMT_P010LE; }
 }
 
 struct RifeTensorRt::Impl {
+    FrameBufferPool readbackPool;
     std::unique_ptr<nvinfer1::IRuntime> runtime;
     std::unique_ptr<nvinfer1::ICudaEngine> engine;
     std::unique_ptr<nvinfer1::IRuntimeConfig> config;
@@ -449,13 +451,8 @@ bool RifeTensorRt::interpolate(const VideoFrameRef& a, const VideoFrameRef& b, i
                 second->data, first->data + lumaSize, second->data + lumaSize, d->result + lumaSize, row, w, h, isDeep,
                 kr, kb, ox, oy))
             return false;
-        auto frame = ownVideoFrame(av_frame_alloc());
-        if (!frame || av_frame_copy_props(frame.get(), b.get()) < 0)
-            return false;
-        frame->format = b->format;
-        frame->width = w;
-        frame->height = h;
-        if (av_frame_get_buffer(frame.get(), 64) < 0
+        auto frame = d->readbackPool.image(b.get());
+        if (!frame
             || cudaMemcpy2DAsync(frame->data[0], frame->linesize[0], d->result, row, row, h, cudaMemcpyDeviceToHost,
                    d->stream)
                 != cudaSuccess
