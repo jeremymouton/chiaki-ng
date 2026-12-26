@@ -115,6 +115,7 @@ struct MetalFrames::Impl {
     // The command buffer completes before interpolate() returns, so working textures can be
     // reused by the next pair of the same size.
     Textures inputs[2] {};
+    std::weak_ptr<AVFrame> lastCurrent;
     std::array<id<MTLTexture>, 8> fields {};
 
     id<MTLTexture> reuse(id<MTLTexture> __strong& slot, MTLTextureDescriptor* desc)
@@ -437,7 +438,16 @@ std::vector<VideoFrameRef> MetalFrames::interpolate(
             return {};
         Layout layout(current.get());
         auto cmd = [d->queue commandBuffer];
-        if (!cmd || !d->upload(previous.get(), layout, 0, cmd) || !d->upload(current.get(), layout, 1, cmd))
+        if (!cmd)
+            return {};
+        // Only a completed pair has valid mipmaps. Invalidate before changing either slot.
+        const bool consecutive = d->lastCurrent.lock() == previous;
+        d->lastCurrent.reset();
+        if (consecutive)
+            std::swap(d->inputs[0], d->inputs[1]);
+        else if (!d->upload(previous.get(), layout, 0, cmd))
+            return {};
+        if (!d->upload(current.get(), layout, 1, cmd))
             return {};
         const Textures& a = d->inputs[0];
         const Textures& b = d->inputs[1];
@@ -523,6 +533,7 @@ std::vector<VideoFrameRef> MetalFrames::interpolate(
             qWarning() << "Metal interpolation failed:" << QString::fromNSString(cmd.error.localizedDescription);
             return {};
         }
+        d->lastCurrent = current;
         bool hold = holdLocal && *static_cast<const uint32_t *>(holdLocal.contents);
         if (cameraMotion) {
             const auto *decision = static_cast<const float *>(cameraMotion.contents);
