@@ -1,4 +1,5 @@
 #include "qmlmainwindow.h"
+#include "quickoverlay.h"
 #include <QJsonArray>
 #include "framegen/framescheduler.h"
 #ifdef CHIAKI_HAVE_TV_MENU
@@ -6746,6 +6747,9 @@ void QmlMainWindow::sync()
     if (!quick_frame)
         return;
     const qint64 sync_quick_render_begin_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
+    // The GUI thread is blocked during sync. Inspect item state only here,
+    // never while presenting video between scene updates.
+    quick_overlay_has_content = quickOverlayHasContent(quick_window->contentItem());
     quick_need_render.storeRelaxed(quick_render->sync() ? 1 : 0);
     const qint64 sync_quick_render_end_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
     if (sync_quick_render_end_us >= sync_quick_render_begin_us) {
@@ -7876,8 +7880,11 @@ void QmlMainWindow::render()
         .parts = &overlay_part,
         .num_parts = 1,
     };
-    target_frame.overlays = &overlay;
-    target_frame.num_overlays = 1;
+    const int split = pictureSplit();
+    if (quick_overlay_has_content || !hint_frame || split >= 0 || !stream_session_active.loadAcquire()) {
+        target_frame.overlays = &overlay;
+        target_frame.num_overlays = 1;
+    }
     if(target_prim)
     {
         target_frame.color.primaries = static_cast<pl_color_primaries>(target_prim);
@@ -7961,7 +7968,6 @@ void QmlMainWindow::render()
                                 render_schedule_state.second);
         }
     }
-    const int split = pictureSplit();
     const auto lens = split >= 0 || lens_renderer ? pictureLensState() : PictureLensState{};
     if (!lens.mode && lens_renderer) releasePictureLens();
     if (frozen_lens_frame.num_planes && frozen_lens_revision != lens.revision) {

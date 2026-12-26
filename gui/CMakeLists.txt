@@ -289,6 +289,12 @@ if(CHIAKI_ENABLE_TESTS)
     target_link_libraries(chiaki-picture-trial-test PRIVATE chiaki-lib Qt::Gui SDL2::SDL2)
     add_test(NAME picture-trial COMMAND chiaki-picture-trial-test)
 
+    add_executable(chiaki-overlay-test tests/quickoverlay.cpp)
+    target_include_directories(chiaki-overlay-test PRIVATE src)
+    target_link_libraries(chiaki-overlay-test PRIVATE Qt::Quick)
+    add_test(NAME quick-overlay COMMAND chiaki-overlay-test)
+    set_tests_properties(quick-overlay PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     if(APPLE)
         add_executable(chiaki-frame-generation-test tests/framegeneration.cpp
             src/framegen/metalframes.mm src/framegen/framegen.qrc)

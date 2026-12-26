@@ -537,6 +537,7 @@ private:
     uint64_t quick_sem_value = 0;
     VkImage quick_vk_image = VK_NULL_HANDLE;
     bool quick_frame = false;
+    bool quick_overlay_has_content = true;
     QAtomicInteger<int> quick_need_sync = 0;
     QAtomicInteger<int> quick_need_render = 0;
     qint64 quick_begin_wait_last_us = 0;
