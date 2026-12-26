@@ -98,12 +98,12 @@ class FsrRenderer(
 	// the Mali-G31, so RCAS's five taps read this copy instead.
 	private var copyTexture = 0
 	private var copyFramebuffer = 0
-	private var copyProgram = 0
-	private var rcasProgram = 0
+	private lateinit var copyProgram: FsrProgram
+	private lateinit var rcasProgram: FsrProgram
 	private lateinit var yuvRcasSource: String
-	// One-pass programs by the GL_EXT_YUV_target name of the Y'CbCr encoding they convert; 0 for
+	// One-pass programs by the GL_EXT_YUV_target name of the Y'CbCr encoding they convert; null for
 	// one that did not build.
-	private val yuvRcasPrograms = HashMap<String, Int>()
+	private val yuvRcasPrograms = HashMap<String, FsrProgram?>()
 	private var yuvTarget = false
 	private val texMatrix = FloatArray(16)
 	private val identity = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
@@ -111,6 +111,8 @@ class FsrRenderer(
 	// Frame callbacks already queued on the thread can run after teardown.
 	private var released = false
 	private var drawn = 0
+	// Opt in before starting a stream with adb shell setprop log.tag.FsrRenderer VERBOSE.
+	private val profileGpu = Log.isLoggable(TAG, Log.VERBOSE)
 	private var gpuNanos = -1L
 	private var statsStart = SystemClock.elapsedRealtime()
 
@@ -178,8 +180,8 @@ class FsrRenderer(
 		// Present the newest frame at each refresh instead of queueing behind older ones.
 		EGL14.eglSwapInterval(display, 0)
 
-		copyProgram = program(VERTEX_SHADER, COPY_SHADER)
-		rcasProgram = program(VERTEX_SHADER, assets.open("fsr/rcas.frag").bufferedReader().readText())
+		copyProgram = linkFsrProgram(VERTEX_SHADER, COPY_SHADER)
+		rcasProgram = linkFsrProgram(VERTEX_SHADER, assets.open("fsr/rcas.frag").bufferedReader().readText())
 		yuvRcasSource = assets.open("fsr/rcas_yuv.frag").bufferedReader().readText()
 		yuvTarget = GLES30.glGetString(GLES30.GL_EXTENSIONS).split(' ').contains("GL_EXT_YUV_target")
 
@@ -238,13 +240,13 @@ class FsrRenderer(
 
 		// Once a second, time one frame's passes alone. Timer queries on this GPU also count
 		// the wait for the decoder's frame, and that reads as a full frame interval.
-		val timed = gpuNanos < 0
+		val timed = profileGpu && gpuNanos < 0
 		if(timed)
 			GLES30.glFinish()
-		val start = System.nanoTime()
+		val start = if(timed) System.nanoTime() else 0L
 
 		val yuvRcas = yuvRcasProgram()
-		if(yuvRcas != 0)
+		if(yuvRcas != null)
 			pass(yuvRcas, 0, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexture, texMatrix)
 		else
 		{
@@ -262,11 +264,11 @@ class FsrRenderer(
 		logStats()
 	}
 
-	/** The one-pass program for the current frame, or 0 when its samples need the copy. */
-	private fun yuvRcasProgram(): Int
+	/** The one-pass program for the current frame, or null when its samples need the copy. */
+	private fun yuvRcasProgram(): FsrProgram?
 	{
 		if(!yuvTarget || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU)
-			return 0
+			return null
 		val space = surfaceTexture.dataSpace
 		// Video range only: the shader stretches luma from 16 to 235 itself.
 		val limited = DataSpace.getRange(space) == DataSpace.RANGE_LIMITED
@@ -275,34 +277,36 @@ class FsrRenderer(
 			space == LEGACY_BT709 || (limited && DataSpace.getStandard(space) == DataSpace.STANDARD_BT709) -> "itu_709"
 			space == LEGACY_BT601_625 || space == LEGACY_BT601_525 || (limited && DataSpace.getStandard(space) in
 				intArrayOf(DataSpace.STANDARD_BT601_625, DataSpace.STANDARD_BT601_525)) -> "itu_601"
-			else -> return 0
+			else -> return null
 		}
-		return yuvRcasPrograms.getOrPut(standard) {
-			try
-			{
-				program(VERTEX_SHADER, yuvRcasSource.replace("STANDARD", standard)).also {
-					Log.i(TAG, "Sharpening $standard samples in one pass")
-				}
+		if(standard in yuvRcasPrograms)
+			return yuvRcasPrograms[standard]
+		return try
+		{
+			linkFsrProgram(VERTEX_SHADER, yuvRcasSource.replace("STANDARD", standard)).also {
+				Log.i(TAG, "Sharpening $standard samples in one pass")
+				yuvRcasPrograms[standard] = it
 			}
-			catch(e: IllegalStateException)
-			{
-				Log.w(TAG, "One-pass sharpening unavailable", e)
-				0
-			}
+		}
+		catch(e: IllegalStateException)
+		{
+			Log.w(TAG, "One-pass sharpening unavailable", e)
+			yuvRcasPrograms[standard] = null
+			null
 		}
 	}
 
-	private fun pass(program: Int, framebuffer: Int, textureTarget: Int, texture: Int, matrix: FloatArray)
+	private fun pass(program: FsrProgram, framebuffer: Int, textureTarget: Int, texture: Int, matrix: FloatArray)
 	{
 		GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer)
 		GLES30.glViewport(0, 0, outputWidth, outputHeight)
-		GLES30.glUseProgram(program)
+		GLES30.glUseProgram(program.id)
 		GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
 		GLES30.glBindTexture(textureTarget, texture)
-		GLES30.glUniform1i(GLES30.glGetUniformLocation(program, "uSource"), 0)
-		GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(program, "uTexMatrix"), 1, false, matrix, 0)
-		GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uSharpness"), sharpness)
-		GLES30.glUniform2f(GLES30.glGetUniformLocation(program, "uPixel"), 1f / outputWidth, 1f / outputHeight)
+		GLES30.glUniform1i(program.source, 0)
+		GLES30.glUniformMatrix4fv(program.texMatrix, 1, false, matrix, 0)
+		GLES30.glUniform1f(program.sharpness, sharpness)
+		GLES30.glUniform2f(program.pixel, 1f / outputWidth, 1f / outputHeight)
 		GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 	}
 
@@ -311,7 +315,8 @@ class FsrRenderer(
 		val now = SystemClock.elapsedRealtime()
 		if(now - statsStart < 1000)
 			return
-		Log.i(TAG, "drawn $drawn per ${now - statsStart} ms, GPU %.2f ms for one frame".format(gpuNanos / 1e6))
+		val timing = if(profileGpu) ", GPU %.2f ms for one frame".format(gpuNanos / 1e6) else ""
+		Log.i(TAG, "drawn $drawn per ${now - statsStart} ms$timing")
 		drawn = 0
 		gpuNanos = -1
 		statsStart = now
@@ -332,9 +337,9 @@ class FsrRenderer(
 		{
 			GLES30.glDeleteFramebuffers(1, intArrayOf(copyFramebuffer), 0)
 			GLES30.glDeleteTextures(2, intArrayOf(copyTexture, externalTexture), 0)
-			GLES30.glDeleteProgram(copyProgram)
-			GLES30.glDeleteProgram(rcasProgram)
-			yuvRcasPrograms.values.forEach { GLES30.glDeleteProgram(it) }
+			if(::copyProgram.isInitialized) GLES30.glDeleteProgram(copyProgram.id)
+			if(::rcasProgram.isInitialized) GLES30.glDeleteProgram(rcasProgram.id)
+			yuvRcasPrograms.values.forEach { if(it != null) GLES30.glDeleteProgram(it.id) }
 		}
 		EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
 		if(::window.isInitialized)
@@ -343,31 +348,4 @@ class FsrRenderer(
 			EGL14.eglDestroyContext(display, context)
 		EGL14.eglTerminate(display)
 	}
-}
-
-private fun shader(type: Int, source: String): Int
-{
-	val shader = GLES30.glCreateShader(type)
-	GLES30.glShaderSource(shader, source)
-	GLES30.glCompileShader(shader)
-	val status = IntArray(1)
-	GLES30.glGetShaderiv(shader, GLES30.GL_COMPILE_STATUS, status, 0)
-	check(status[0] != 0) { "Shader compile failed: ${GLES30.glGetShaderInfoLog(shader)}" }
-	return shader
-}
-
-private fun program(vertex: String, fragment: String): Int
-{
-	val program = GLES30.glCreateProgram()
-	val vs = shader(GLES30.GL_VERTEX_SHADER, vertex)
-	val fs = shader(GLES30.GL_FRAGMENT_SHADER, fragment)
-	GLES30.glAttachShader(program, vs)
-	GLES30.glAttachShader(program, fs)
-	GLES30.glLinkProgram(program)
-	GLES30.glDeleteShader(vs)
-	GLES30.glDeleteShader(fs)
-	val status = IntArray(1)
-	GLES30.glGetProgramiv(program, GLES30.GL_LINK_STATUS, status, 0)
-	check(status[0] != 0) { "Program link failed: ${GLES30.glGetProgramInfoLog(program)}" }
-	return program
 }
