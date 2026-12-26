@@ -62,18 +62,34 @@ bool checkFormat(pl_vulkan vk, AVBufferRef* device, AVPixelFormat format)
         if (changes == 11) {
             VulkanFrames generation(false);
             generation.useDevice(vk);
-            auto host = generation.interpolate(initial, sw, 2, FrameGenerationMethod::Blend);
-            auto direct = generation.interpolate(first, gpu, 2, FrameGenerationMethod::Blend);
-            auto result = ownVideoFrame(av_frame_alloc());
-            if (host.size() != 1 || direct.size() != 1 || direct[0]->format != AV_PIX_FMT_VULKAN
-                || direct[0]->color_trc != sw->color_trc || av_hwframe_transfer_data(result.get(), direct[0].get(), 0) < 0
-                || result->format != format)
-                return false;
-            for (int plane = 0; plane < 2; ++plane) {
-                for (int y = 0; y < (sw->height >> plane); ++y)
-                    if (std::memcmp(result->data[plane] + y * result->linesize[plane],
-                            host[0]->data[plane] + y * host[0]->linesize[plane], sw->width * (deep ? 2 : 1)))
+            for (int steps : {2, 3}) {
+                auto host = generation.interpolate(initial, sw, steps, FrameGenerationMethod::Blend);
+                int callbacks = 0;
+                VideoFrameRef early;
+                auto direct = generation.interpolate(first, gpu, steps, FrameGenerationMethod::Blend, 0,
+                    [&](int step, const VideoFrameRef& image) {
+                        if (step == 1)
+                            early = image;
+                        ++callbacks;
+                    });
+                if (int(host.size()) != steps - 1 || direct.size() != host.size() || callbacks != steps - 2)
+                    return false;
+                // The last frame travels with the return value. Check that rendering
+                // the second image has not overwritten the one already published.
+                if (steps == 3 && (early != direct[0] || direct[0] == direct[1]))
+                    return false;
+                for (size_t k = 0; k < direct.size(); ++k) {
+                    auto result = ownVideoFrame(av_frame_alloc());
+                    if (direct[k]->format != AV_PIX_FMT_VULKAN || direct[k]->color_trc != sw->color_trc
+                        || av_hwframe_transfer_data(result.get(), direct[k].get(), 0) < 0 || result->format != format)
                         return false;
+                    for (int plane = 0; plane < 2; ++plane) {
+                        for (int y = 0; y < (sw->height >> plane); ++y)
+                            if (std::memcmp(result->data[plane] + y * result->linesize[plane],
+                                    host[k]->data[plane] + y * host[k]->linesize[plane], sw->width * (deep ? 2 : 1)))
+                                return false;
+                    }
+                }
             }
         }
         // An occupied application reference must be left alone.

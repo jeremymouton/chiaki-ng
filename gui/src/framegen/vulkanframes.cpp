@@ -1059,7 +1059,8 @@ struct VulkanFrames::Impl {
         return true;
     }
 
-    VideoFrameRef gpuFrame(const AVFrame* source, const Layout& layout, int phase)
+    template<class Draw>
+    VideoFrameRef gpuFrame(const AVFrame* source, const Layout& layout, Draw draw)
     {
         auto frame = ownVideoFrame(av_frame_alloc());
         if (!frame || !outputPool(source) || av_hwframe_get_buffer(outputFrames, frame.get(), 0) < 0
@@ -1068,11 +1069,23 @@ struct VulkanFrames::Impl {
         pl_frame mapped {};
         if (!map(frame.get(), mapped))
             return {};
-        const float gain = 1;
         bool ok = mapped.num_planes == layout.count;
-        for (int i = 0; ok && i < layout.count; ++i)
-            ok = run(nullptr, copyBody, { sampled("SRC", output[phase][i], false), image("DST", mapped.planes[i].texture) },
-                     { variable(pl_var_float("gain"), &gain) }, layout.planes[i].width, layout.planes[i].height);
+        for (int i = 0; ok && i < layout.count; ++i) {
+            const auto& p = layout.planes[i];
+            const pl_tex dst = mapped.planes[i].texture;
+            // Write straight to FFmpeg's image only when its rounding and extent
+            // match our working texture. Keep the conversion for packed 10-bit images.
+            if (dst->params.format == p.format && dst->params.storable
+                && dst->params.w == p.width && dst->params.h == p.height) {
+                ok = draw(i, dst);
+            } else {
+                const float gain = 1;
+                auto& tmp = output[0][i];
+                ok = texture(tmp, p.width, p.height, p.format, false, false) && draw(i, tmp)
+                    && run(nullptr, copyBody, { sampled("SRC", tmp, false), image("DST", dst) },
+                           { variable(pl_var_float("gain"), &gain) }, p.width, p.height);
+            }
+        }
         unmap(mapped);
         return ok ? frame : VideoFrameRef {};
     }
@@ -1299,69 +1312,84 @@ std::vector<VideoFrameRef> VulkanFrames::interpolate(const VideoFrameRef& previo
             return {};
     }
 
+    std::vector<VideoFrameRef> result;
+    result.reserve(multiplier - 1);
     for (int k = 1; k < multiplier; ++k) {
         const float phase = float(k) / multiplier;
-        for (int i = 0; i < layout.count; ++i) {
+        const auto draw = [&](int i, pl_tex target) {
             const auto& p = layout.planes[i];
-            if (!d->texture(d->output[k - 1][i], p.width, p.height, p.format, false, !onGpu))
-                return {};
             const auto vars = std::vector<pl_shader_var> { variable(pl_var_float("phaseT"), &phase),
                                                            variable(pl_var_float("quantum"), &layout.quantum),
                                                            variable(pl_var_float("lumaScale"), &layout.lumaScale),
                                                            variable(pl_var_vec2("lsize"), lsize) };
-            std::vector<pl_shader_desc> synthesis { sampled("PA", d->source[0][i]), sampled("PB", d->source[1][i]),
-                sampled("FWD", d->fine[0], false), sampled("BWD", d->fine[1], false), image("OUT", d->output[k - 1][i]),
-                sampled("LA1", d->level(0, 1)), sampled("LB1", d->level(1, 1)), buffer("HOLD", d->decision, &holdLayout) };
+            if (!local)
+                return d->run(pictureHelpers, wholeFrameBody,
+                    { sampled("PA", d->source[0][i]), sampled("PB", d->source[1][i]),
+                      image("OUT", target), buffer("MOTION", d->decision, &motionLayout) },
+                    vars, p.width, p.height);
+
             // A pass cannot bind one texture twice, and the luma plane is also the luma reference.
             static const std::string lumaPlane = std::string("#define LA0 PA\n#define LB0 PB\n") + pictureHelpers + motionHelpers;
             static const std::string chromaPlane = std::string(pictureHelpers) + motionHelpers;
-            if (i) {
-                synthesis.push_back(sampled("LA0", d->level(0, 0)));
-                synthesis.push_back(sampled("LB0", d->level(1, 0)));
-            }
             static const std::string predictLuma = lumaPlane + extrapolateHelpers;
             static const std::string predictChroma = chromaPlane + extrapolateHelpers;
-            std::vector<pl_shader_desc> prediction { sampled("PB", d->source[1][i]), sampled("BWD", d->fine[1], false),
-                image("OUT", d->output[k - 1][i]), buffer("HOLD", d->decision, &holdLayout) };
-            if (i) {
-                prediction.push_back(sampled("LA0", d->level(0, 0)));
-                prediction.push_back(sampled("LB0", d->level(1, 0)));
-            } else {
-                prediction.push_back(sampled("PA", d->source[0][0]));
+            std::vector<pl_shader_desc> inputs;
+            inputs.reserve(10);
+            if (!predict) {
+                inputs.push_back(sampled("PA", d->source[0][i]));
+                inputs.push_back(sampled("FWD", d->fine[0], false));
+                inputs.push_back(sampled("LA1", d->level(0, 1)));
+                inputs.push_back(sampled("LB1", d->level(1, 1)));
+            } else if (!i) {
+                inputs.push_back(sampled("PA", d->source[0][0]));
             }
-            const bool ok = predict
-                ? d->run(i ? predictChroma.c_str() : predictLuma.c_str(), extrapolateBody, prediction, vars, p.width, p.height)
-                : local
-                ? d->run(i ? chromaPlane.c_str() : lumaPlane.c_str(), synthesizeBody, synthesis, vars, p.width, p.height)
-                : d->run(pictureHelpers, wholeFrameBody,
-                      { sampled("PA", d->source[0][i]), sampled("PB", d->source[1][i]),
-                        image("OUT", d->output[k - 1][i]), buffer("MOTION", d->decision, &motionLayout) },
-                      vars, p.width, p.height);
-            if (!ok)
+            inputs.push_back(sampled("PB", d->source[1][i]));
+            inputs.push_back(sampled("BWD", d->fine[1], false));
+            inputs.push_back(image("OUT", target));
+            inputs.push_back(buffer("HOLD", d->decision, &holdLayout));
+            if (i) {
+                inputs.push_back(sampled("LA0", d->level(0, 0)));
+                inputs.push_back(sampled("LB0", d->level(1, 0)));
+            }
+            return predict
+                ? d->run(i ? predictChroma.c_str() : predictLuma.c_str(), extrapolateBody, inputs, vars, p.width, p.height)
+                : d->run(i ? chromaPlane.c_str() : lumaPlane.c_str(), synthesizeBody, inputs, vars, p.width, p.height);
+        };
+        if (onGpu) {
+            auto frame = d->gpuFrame(current.get(), layout, draw);
+            if (!frame)
                 return {};
+            result.push_back(std::move(frame));
+            // The last frame travels with the return value. The scheduler can
+            // present earlier frames while the worker submits the remaining passes.
+            if (ready && k + 1 < multiplier)
+                ready(k, result.back());
+        } else {
+            for (int i = 0; i < layout.count; ++i) {
+                const auto& p = layout.planes[i];
+                auto& tex = d->output[k - 1][i];
+                if (!d->texture(tex, p.width, p.height, p.format, false, true) || !draw(i, tex))
+                    return {};
+            }
         }
     }
 
-    // A held pair's in-between frames show the nearer source frame, so on the GPU the decision
-    // stays there and the frames go out at once. Reading it back waited for all the renderer's
-    // queued work: 5-10 ms a pair on a Steam Deck drawing 90 frames a second.
-    bool hold = false;
-    if (!onGpu) {
-        float decision[4] {};
-        if (!pl_buf_read(d->gpu, d->decision, 0, decision, sizeof(decision)))
-            return {};
-        uint32_t holdFlag;
-        std::memcpy(&holdFlag, decision, sizeof(holdFlag));
-        hold = local ? holdFlag != 0 : decision[0] == 0 && decision[1] == 0 && decision[2] == 0;
-    }
-    std::vector<VideoFrameRef> result;
+    // On the GPU, the shader handles held pairs without a synchronous readback.
+    if (onGpu)
+        return result;
+    float decision[4] {};
+    if (!pl_buf_read(d->gpu, d->decision, 0, decision, sizeof(decision)))
+        return {};
+    uint32_t holdFlag;
+    std::memcpy(&holdFlag, decision, sizeof(holdFlag));
+    const bool hold = local ? holdFlag != 0 : decision[0] == 0 && decision[1] == 0 && decision[2] == 0;
     for (int k = 1; k < multiplier; ++k) {
         // Returning the original references lets the scheduler keep native cadence on a hold.
         if (hold) {
             result.push_back(2 * k < multiplier && !predict ? previous : current);
             continue;
         }
-        auto frame = onGpu ? d->gpuFrame(current.get(), layout, k - 1) : d->download(current.get(), layout, k - 1);
+        auto frame = d->download(current.get(), layout, k - 1);
         if (!frame)
             return {};
         result.push_back(std::move(frame));
