@@ -142,8 +142,8 @@ typedef struct chiaki_takion_t
 	 * Array to be temporarily allocated when non-data packets come, enable_crypt is true, but gkcrypt_remote is NULL
 	 * to not ignore any MACs in this period.
 	 */
-	struct chiaki_takion_postponed_packet_t *postponed_packets;
-	size_t postponed_packets_size;
+	struct takion_rx_packet_t **postponed_packets;
+	struct takion_rx_packet_t *free_packets; // owned by the receive thread
 	size_t postponed_packets_count;
 
 	ChiakiGKCrypt *gkcrypt_local; // if NULL (default), no gmac is calculated and nothing is encrypted

@@ -210,6 +210,9 @@ typedef struct takion_teardown_test_t
 	ChiakiCond cond;
 	bool connected;
 	bool disconnected;
+	size_t received;
+	uint8_t video[5];
+	uintptr_t storage[5];
 } TakionTeardownTest;
 
 static void takion_teardown_test_cb(ChiakiTakionEvent *event, void *user)
@@ -220,6 +223,12 @@ static void takion_teardown_test_cb(ChiakiTakionEvent *event, void *user)
 		test->connected = true;
 	else if(event->type == CHIAKI_TAKION_EVENT_TYPE_DISCONNECT)
 		test->disconnected = true;
+	else if(event->type == CHIAKI_TAKION_EVENT_TYPE_AV && test->received < 5)
+	{
+		ChiakiTakionAVPacket *packet = event->av;
+		test->storage[test->received] = (uintptr_t)packet->data;
+		test->video[test->received++] = packet->data[packet->data_size - 1];
+	}
 	chiaki_cond_broadcast(&test->cond);
 	chiaki_mutex_unlock(&test->mutex);
 }
@@ -227,6 +236,11 @@ static void takion_teardown_test_cb(ChiakiTakionEvent *event, void *user)
 static bool takion_teardown_test_connected(void *user)
 {
 	return ((TakionTeardownTest *)user)->connected;
+}
+
+static bool received_video(void *user)
+{
+	return ((TakionTeardownTest *)user)->received == 5;
 }
 
 static bool takion_teardown_test_disconnected(void *user)
@@ -303,6 +317,26 @@ static MunitResult test_takion_send_after_receive_error(const MunitParameter par
 	chiaki_mutex_lock(&test.mutex);
 	munit_assert_int(chiaki_cond_timedwait_pred(&test.cond, &test.mutex, 5000, takion_teardown_test_connected, &test), ==, CHIAKI_ERR_SUCCESS);
 	chiaki_mutex_unlock(&test.mutex);
+
+	// Keep 2 queued while receiving a duplicate and 1. A shorter 3 reuses
+	// storage after 2 was dispatched. Losing 4 must release 5 on timeout.
+	const uint8_t order[] = { 0, 2, 2, 1, 3, 5 };
+	for(size_t i = 0; i < sizeof(order); i++)
+	{
+		size_t size = 50 - i;
+		memset(buf, 0, size);
+		buf[0] = 2;
+		buf[2] = order[i];
+		buf[size - 1] = i == 2 ? 99 : order[i];
+		munit_assert_int(sendto(peer, buf, size, 0, (struct sockaddr *)&client_addr, client_addr_len), ==, size);
+	}
+	chiaki_mutex_lock(&test.mutex);
+	munit_assert_int(chiaki_cond_timedwait_pred(&test.cond, &test.mutex, 5000, received_video, &test), ==, CHIAKI_ERR_SUCCESS);
+	chiaki_mutex_unlock(&test.mutex);
+	const uint8_t expected[] = { 0, 1, 2, 3, 5 };
+	munit_assert_memory_equal(sizeof(expected), test.video, expected);
+	munit_assert(test.storage[1] != test.storage[2]);
+	munit_assert(test.storage[2] == test.storage[3]);
 
 	// An empty datagram makes recv() return 0, so the Takion receive loop ends with an error
 	munit_assert_int(sendto(peer, buf, 0, 0, (struct sockaddr *)&client_addr, client_addr_len), ==, 0);
